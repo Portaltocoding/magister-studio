@@ -130,3 +130,27 @@ Falta: que el modelo escriba el guion gráfico (un prompt `guion_grafico` que pa
    una tarjeta del tablero. Lo que en su vídeo es interacción simulada, en Magister la haces tú.
 8. **Pantallas de síntesis** con la rejilla del tablero: tarjeta por idea, microdiagrama en cada una, ✓ a
    medida que avanzas. Sirve de portada de la lección y de cierre.
+
+## Referencia: la estructura de un vídeo de NotebookLM (diccionarios de Python)
+
+Guardada el 21-11-2026 como **referencia de ritmo**, no como instrucciones. Es el resumen de un vídeo ya hecho, no un
+prompt. Los ocho bloques, en orden:
+
+1. **El gancho**: una pregunta provocadora (qué diferencia a un código lento de uno optimizado) para captar la atención.
+2. **Agenda**: un mapa visual del recorrido, de lo básico a lo avanzado.
+3. **Fundamentos y operaciones básicas**: el acceso inseguro con corchetes frente al seguro con `.get()`.
+4. **Comprensiones de diccionarios**: la sintaxis en pasos breves, para no sobrecargar la pantalla.
+5. **Colecciones avanzadas**: gráficos de barras para explicar cómo `Counter` procesa frecuencias.
+6. **Diccionarios anidados y seguros**: una secuencia de pasos encadenando accesos seguros.
+7. **Algoritmos complejos**: grafos y memorización, con el impacto de la optimización en la complejidad.
+8. **Conclusión memorable**: una pregunta reflexiva que invita a seguir explorando.
+
+Comparado con nuestro método (`servidor/src/magister/cerebro/prompts/guion_grafico.md`):
+
+- **Ya lo cubrimos:** la agenda es nuestro `tablero`; los pasos breves, las etiquetas de 1 a 4 palabras; las barras, la
+  escena `barras`.
+- **Es mejor lo nuestro en:** un ejemplo conductor único, el intento ingenuo que falla en pantalla antes de dar el
+  nombre, cifras medidas y cuentas comprobadas, y el glosario de pronunciación.
+- **Ideas que podemos copiar** (pendientes, hay que probarlas generando un vídeo, que gasta cuota):
+  1. Abrir siempre con una **pregunta gancho**. Hoy el prompt dice «úsala para abrir» sin exigirlo.
+  2. Cerrar, tras el tramo de repaso, con una **pregunta que invite a seguir** explorando.
