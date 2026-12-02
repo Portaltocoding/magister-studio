@@ -144,3 +144,6 @@
 .asesor-si-no button.suave { background: none; color: var(--texto); border-color: var(--borde); font-weight: 500; }
 .asesor-si-no button:focus-visible, .asesor-sugerencias button:focus-visible, .asesor-acciones button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .asesor-cambio-lento, .asesor-si-no button { animation: none; } }
+.asesor-cambio-razonamiento { margin: 6px 0 0; font-size: 0.8rem; color: var(--suave); }
+.asesor-cambio-razonamiento summary { cursor: pointer; }
+.asesor-cambio-razonamiento ul { margin: 4px 0 0; padding-left: 18px; }

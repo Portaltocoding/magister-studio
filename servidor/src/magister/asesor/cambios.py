@@ -20,6 +20,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from magister.config import ajustes
+from magister.datos.temas import clave_tema
+from magister.plan import lecturas as pl
 from magister.plan.calendario import a_hora, horas_utiles
 from magister.plan.reglas import fmt
 from magister.proyectos.roadmap import BloqueGen, PasoGen, aviso_ascii, errores_paso, ids_de, paso_de
@@ -34,12 +37,21 @@ TipoAccion = Literal[
     "marcar_paso", "apuntar_decision", "guardar_nota",
     # El plan de estudio activo y tu agenda
     "mover_sesion", "marcar_leccion", "preparar_leccion", "apuntar_evento",
+    # Tus temas y documentos (ayudante con herramientas, spec 2026-12-02)
+    "crear_tema", "mover_documento", "repartir_lecturas", "preparar_documento",
 ]
 # Las que trabajan sobre el plan activo (su huella cuenta para que la propuesta caduque si el plan cambia).
 DEL_PLAN = {"mover_sesion", "marcar_leccion", "preparar_leccion"}
-SIN_PROYECTO = {"guardar_nota", "apuntar_evento", *DEL_PLAN}
+DE_TEMAS = {"crear_tema", "mover_documento", "repartir_lecturas", "preparar_documento"}
+SIN_PROYECTO = {"guardar_nota", "apuntar_evento", *DEL_PLAN, *DE_TEMAS}
 # Lo que no se deshace: unos apuntes preparados ya han gastado cuota.
-NO_SE_DESHACE = {"preparar_leccion"}
+NO_SE_DESHACE = {"preparar_leccion", "preparar_documento"}
+# Las que gastan cuota de modelo al aplicarse: cuentan contra `MAGISTER_ASESOR_GASTO_MAX`.
+GASTAN = {"preparar_leccion", "preparar_documento"}
+SIN_TEMA = {"", "sin tema", "sin_tema", "ninguno", "none", "no topic", "without topic"}
+MAX_DOCUMENTOS_REPARTO = 60
+MAX_VERSIONES_MATERIAL = 20  # como `material_del_tema` de la API: las versiones de como mucho 20 documentos
+TOPE_ACCIONES = 100  # lo que admite el esquema; el tope de verdad es `MAGISTER_ASESOR_ACCIONES_MAX`
 MAX_PASOS_BLOQUE = 6
 MAX_BLOQUES_NIVEL = 5
 INICIO = "inicio"
@@ -86,14 +98,24 @@ class Accion(BaseModel):
     sesion_id: int | None = Field(None, description="mover_sesion: el id de la sesión, de <plan>")
     fecha: date | None = Field(None, description="mover_sesion: el día nuevo; apuntar_evento: el día. AAAA-MM-DD")
     hora: str | None = Field(None, pattern=r"^\d{1,2}:\d{2}$", description="mover_sesion: la hora nueva «HH:MM» (sin ella, "
-                             "la primera libre de ese día); apuntar_evento: la hora, si la tiene")
+                             "la primera libre de ese día); apuntar_evento: la hora, si la tiene; repartir_lecturas: la "
+                             "hora de cada lectura, si la dice")
     clave: str | None = Field(None, max_length=20, description="marcar_leccion, preparar_leccion: la clave de la lección (L5)")
     tipo_evento: Literal["examen", "deber", "clase", "nota"] | None = Field(None, description="apuntar_evento (sin él, deber)")
+    nombre: str | None = Field(None, max_length=200, description="crear_tema: el nombre del tema nuevo")
+    documento_id: int | None = Field(None, description="mover_documento: el id del documento (de ver_documentos)")
+    tema: str | None = Field(None, max_length=200, description="mover_documento: el nombre del tema de destino (uno que "
+                             "exista o creado antes en la misma propuesta con crear_tema) o «sin_tema»; "
+                             "preparar_documento: el nombre del tema")
+    documentos: list[int] = Field(default_factory=list, max_length=MAX_DOCUMENTOS_REPARTO,
+                                  description="repartir_lecturas: los ids de los documentos, en el orden en que se leen")
+    desde: date | None = Field(None, description="repartir_lecturas: el primer día de lectura. AAAA-MM-DD")
+    material: Literal["apuntes", "fichas", "diapositivas"] | None = Field(None, description="preparar_documento: qué se prepara")
 
 
 class Cambios(BaseModel):
     resumen: str = Field(description="Qué cambia, en una frase")
-    acciones: list[Accion] = Field(min_length=1, max_length=12)
+    acciones: list[Accion] = Field(min_length=1, max_length=TOPE_ACCIONES)
     pendiente: str | None = Field(None, max_length=600, description="Solo si parte del encargo se queda fuera: qué y qué "
                                   "puede hacer el alumno, en una o dos frases. Si va todo, vacío")
 
@@ -124,6 +146,15 @@ class Resultado:
     preparar: list[str] = field(default_factory=list)  # claves de lecciones cuyos apuntes se encolan
     marcar: list[tuple[str, bool]] = field(default_factory=list)  # (clave, hecha)
     movidas: set[int] = field(default_factory=set)
+    # Tus temas y documentos tal como quedarían (`simular(..., temas=...)`) y lo que se hace con ellos al aplicar.
+    temas: dict[str, str] = field(default_factory=dict)  # clave_tema -> nombre (los existentes y los creados antes)
+    docs: dict[int, dict] = field(default_factory=dict)  # id -> {id, titulo, caracteres, version_id, tema (nombre)}
+    agenda: set[tuple[str, str]] = field(default_factory=set)  # (fecha, título) de lo que ya está sin hacer
+    temas_nuevos: list[str] = field(default_factory=list)
+    movimientos: dict[int, str | None] = field(default_factory=dict)  # documento -> nombre del tema de destino (None: sin tema)
+    lecturas: list[dict] = field(default_factory=list)  # {fecha, hora, titulo, documento_id, tema}
+    material: list[dict] = field(default_factory=list)  # {material, tema, versiones}
+    gasto: int = 0  # acciones que gastan cuota al aplicarse
 
 
 _BLOQUE_CAMBIO = re.compile(r"```cambio[^\n]*\n([\s\S]*?)(?:```|$)")
@@ -796,6 +827,7 @@ def _preparar_leccion(a: Accion, r: Resultado, errores: list[str], hoy: date) ->
         errores.append(f"Los apuntes de {_nombre(lec)} ya se están preparando.")
         return
     r.preparar.append(lec["clave"])
+    r.gasto += 1
     r.lineas.append(Linea(f"Preparar los apuntes de {_nombre(lec)} (gasta cuota)", a.motivo, deshace=False))
 
 
@@ -820,8 +852,163 @@ def _apuntar_evento(a: Accion, r: Resultado, errores: list[str], hoy: date) -> N
     r.lineas.append(Linea(f"Apuntar en tu agenda: {tipo} «{titulo}» el {_cuando(a.fecha.isoformat(), hora)}", a.motivo))
 
 
+# --- Tus temas y documentos -----------------------------------------------------------------------------------------
+# `temas` (lo que lee `arnes.leer_temas`): {"temas": [{id, nombre}], "documentos": [{id, titulo, tema_id, caracteres,
+# version_id}], "agenda": [{fecha, titulo}]}. `version_id` es la última versión utilizable (None si todas están en
+# cuarentena o retiradas); `agenda`, lo que ya hay sin hacer desde hoy. `simular` no toca la base: trabaja sobre esto.
+
+def _cargar_temas(r: Resultado, temas: dict | None) -> None:
+    cat = temas or {}
+    por_id = {t["id"]: t["nombre"] for t in sorted(cat.get("temas", []), key=lambda t: t["id"])}
+    for nombre in por_id.values():  # con dos que solo se distinguen en mayúsculas, manda el más antiguo
+        r.temas.setdefault(clave_tema(nombre), nombre)
+    r.docs = {d["id"]: {**d, "tema": por_id.get(d.get("tema_id"))} for d in cat.get("documentos", [])}
+    r.agenda = {(e["fecha"], e["titulo"]) for e in cat.get("agenda", [])}
+
+
+def _tema_existente(r: Resultado, nombre: str | None, donde: str, errores: list[str]) -> str | None:
+    """El nombre del tema (uno que existe o se crea antes en la propuesta), o None con su error."""
+    clave = clave_tema(nombre or "")
+    if not clave:
+        errores.append(f"{donde}: falta `tema`, el nombre de un tema.")
+        return None
+    if clave not in r.temas:
+        errores.append(f"{donde}: no existe el tema «{nombre}»: usa el nombre de uno de ver_temas o créalo antes en la "
+                       "misma propuesta con crear_tema.")
+        return None
+    return r.temas[clave]
+
+
+def _documento(r: Resultado, documento_id: int | None, donde: str, errores: list[str]) -> dict | None:
+    d = r.docs.get(documento_id)
+    if d is None:
+        errores.append(f"{donde}: no existe el documento {documento_id}; usa los ids de ver_documentos.")
+        return None
+    if d.get("version_id") is None:
+        errores.append(f"{donde}: «{d['titulo']}» no tiene ninguna versión utilizable (está en cuarentena o retirado).")
+        return None
+    return d
+
+
+def _crear_tema(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    nombre = " ".join((a.nombre or "").replace("\x00", " ").split())[:200]
+    if len(nombre) < 2:
+        errores.append("crear_tema: falta `nombre`, cómo se llama el tema.")
+        return
+    if (existente := r.temas.get(clave_tema(nombre))) is not None:
+        errores.append(f"crear_tema: ya existe el tema «{existente}»: usa ese (mayúsculas y espacios de más no cuentan).")
+        return
+    r.temas[clave_tema(nombre)] = nombre
+    r.temas_nuevos.append(nombre)
+    r.lineas.append(Linea(f"Crear el tema «{nombre}»", a.motivo))
+
+
+def _mover_documento(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    d = _documento(r, a.documento_id, "mover_documento", errores)
+    if d is None:
+        return
+    destino_texto = (a.tema or "").strip()
+    if not destino_texto:
+        errores.append("mover_documento: falta `tema`, el tema de destino (o «sin_tema»).")
+        return
+    if destino_texto.casefold() in SIN_TEMA and clave_tema(destino_texto) not in r.temas:
+        destino = None
+    else:
+        destino = _tema_existente(r, destino_texto, "mover_documento", errores)
+        if destino is None:
+            return
+    if d["tema"] == destino:
+        errores.append(f"mover_documento: «{d['titulo']}» ya está " + (f"en «{destino}»." if destino else "sin tema."))
+        return
+    antes = d["tema"]
+    d["tema"] = destino
+    r.movimientos[d["id"]] = destino
+    r.lineas.append(Linea(f"Mover «{d['titulo']}» " + (f"de «{antes}» " if antes else "") +
+                          (f"a «{destino}»" if destino else "a «sin tema»"), a.motivo))
+
+
+def _titulos_lectura(documentos: list[dict], dias: dict[int, int]) -> list[str]:
+    """Como en `datos.temas.aplicar`: un documento que ocupa varios días sale numerado, «ReAct (1/2)»."""
+    llevadas: dict[int, int] = {}
+    titulos = []
+    for d in documentos:
+        llevadas[d["id"]] = llevadas.get(d["id"], 0) + 1
+        n = dias[d["id"]]
+        sufijo = f" ({llevadas[d['id']]}/{n})" if n > 1 else ""
+        titulos.append(d["titulo"][: 200 - len(sufijo)] + sufijo)
+    return titulos
+
+
+def _repartir_lecturas(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    antes = len(errores)
+    if not a.documentos:
+        errores.append("repartir_lecturas: faltan `documentos`, los ids en el orden en que se leen.")
+    elif len(set(a.documentos)) != len(a.documentos):
+        errores.append("repartir_lecturas: hay documentos repetidos.")
+    else:
+        for documento_id in a.documentos:
+            _documento(r, documento_id, "repartir_lecturas", errores)
+    if a.desde is None:
+        errores.append("repartir_lecturas: falta `desde`, el primer día.")
+    elif a.desde < hoy:
+        errores.append(f"repartir_lecturas: el {dia(a.desde)} ya ha pasado (hoy es {dia(hoy)}); empieza hoy o después.")
+    hora = _hora(a.hora, "repartir_lecturas", errores) if a.hora else None
+    if len(errores) > antes:
+        return
+    docs = [r.docs[i] for i in a.documentos]
+    # Las fechas las pone el código (`plan.lecturas.repartir`): una lectura al día, un documento largo ocupa varios.
+    repartidas = pl.repartir([pl.DocumentoALeer(d["id"], d["titulo"], d.get("caracteres") or 0, d["tema"]) for d in docs],
+                             a.desde, _a_time(hora))
+    dias = {d["id"]: sum(1 for x in repartidas if x.documento_id == d["id"]) for d in docs}
+    titulos = _titulos_lectura([r.docs[x.documento_id] for x in repartidas], dias)
+    nuevas = []
+    for x, titulo in zip(repartidas, titulos):
+        clave = (x.fecha.isoformat(), titulo)
+        if clave in r.agenda:  # ya está ese día con ese título y sin hacer: no se duplica
+            continue
+        r.agenda.add(clave)
+        nuevas.append({"fecha": clave[0], "hora": hora, "titulo": titulo, "documento_id": x.documento_id, "tema": x.tema})
+    if not nuevas:
+        errores.append("repartir_lecturas: todo eso ya está en tu agenda en esos días.")
+        return
+    r.lecturas += nuevas
+    nombres = [f"«{d['titulo']}»" for d in docs]
+    lista = ", ".join(nombres[:5]) + (f" y {len(nombres) - 5} más" if len(nombres) > 5 else "")
+    r.lineas.append(Linea(f"Repartir {_cuantos(len(nuevas), 'lectura', 'lecturas')} en tu agenda, del "
+                          f"{_cuando(nuevas[0]['fecha'], hora)} al {dia(nuevas[-1]['fecha'])}: {lista}", a.motivo))
+
+
+def _a_time(hora: str | None):
+    return a_hora(hora) if hora else None
+
+
+def _preparar_documento(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    if a.material is None:
+        errores.append("preparar_documento: falta `material` (apuntes, fichas o diapositivas).")
+        return
+    tema = _tema_existente(r, a.tema, "preparar_documento", errores)
+    if tema is None:
+        return
+    if any(x["material"] == a.material and clave_tema(x["tema"]) == clave_tema(tema) for x in r.material):
+        errores.append(f"preparar_documento: ya pides {a.material} de «{tema}» en esta propuesta.")
+        return
+    docs = sorted((d for d in r.docs.values() if d["tema"] == tema and d.get("version_id") is not None), key=lambda d: d["id"])
+    if not docs:
+        errores.append(f"preparar_documento: el tema «{tema}» no tiene documentos utilizables (¿los mueves antes con "
+                       "mover_documento?).")
+        return
+    docs = docs[:MAX_VERSIONES_MATERIAL]
+    r.material.append({"material": a.material, "tema": tema, "versiones": [d["version_id"] for d in docs]})
+    r.gasto += 1
+    que = {"apuntes": "los apuntes", "fichas": "las fichas", "diapositivas": "las diapositivas"}[a.material]
+    r.lineas.append(Linea(f"Preparar {que} del tema «{tema}» ({_cuantos(len(docs), 'documento', 'documentos')}; gasta cuota)",
+                          a.motivo, deshace=False))
+
+
 _HACER_PLAN = {"mover_sesion": _mover_sesion, "marcar_leccion": _marcar_leccion, "preparar_leccion": _preparar_leccion,
                "apuntar_evento": _apuntar_evento}
+_HACER_TEMAS = {"crear_tema": _crear_tema, "mover_documento": _mover_documento, "repartir_lecturas": _repartir_lecturas,
+                "preparar_documento": _preparar_documento}
 
 
 def _empieza(x: dict) -> tuple[str, str]:
@@ -940,6 +1127,10 @@ def en_breve(acciones: list[dict]) -> str:
         ("marcar_leccion", "marca", "lección", "lecciones"),
         ("preparar_leccion", "prepara los apuntes de", "lección", "lecciones"),
         ("apuntar_evento", "apunta", "cosa en tu agenda", "cosas en tu agenda"),
+        ("crear_tema", "crea", "tema", "temas"),
+        ("mover_documento", "mueve", "documento de tema", "documentos de tema"),
+        ("repartir_lecturas", "reparte", "tanda de lecturas", "tandas de lecturas"),
+        ("preparar_documento", "prepara", "documento de un tema (gasta cuota)", "documentos de un tema (gastan cuota)"),
     ):
         if k := n(tipo):
             partes.append((verbo, _cuantos(k, uno, varios)))
@@ -985,15 +1176,22 @@ def sin_ids(texto: str | None, roadmap: dict | None) -> str | None:
     return re.sub(r"\b([Dd]e|[Aa]) el nivel\b", lambda m: ("del" if m.group(1).lower() == "de" else "al") + " nivel", salida)
 
 
-def simular(c: Cambios, proyecto: dict | None, momento: str, plan: dict | None = None, hoy: date | None = None) -> Resultado:
+def simular(c: Cambios, proyecto: dict | None, momento: str, plan: dict | None = None, hoy: date | None = None,
+            temas: dict | None = None) -> Resultado:
     """`proyecto`: {"roadmap", "hechos", "hechos_en"} del proyecto en pantalla, o None si no hay. `momento`: la fecha
     ISO con la que se marcaría un paso como hecho. `plan`: el plan de estudio activo (ver arriba), o None. `hoy`: tu
-    día (sin él, el de `momento`); no se mueve ni se apunta nada en el pasado. No toca `proyecto` ni `plan`: trabaja
-    sobre una copia."""
+    día (sin él, el de `momento`); no se mueve ni se apunta nada en el pasado. `temas`: tus temas, documentos y agenda
+    (ver arriba; sin ellos no hay nada que mover ni repartir). No toca la base ni `proyecto`, `plan` o `temas`: trabaja
+    sobre una copia. Topes de la propuesta: `MAGISTER_ASESOR_ACCIONES_MAX` y `MAGISTER_ASESOR_GASTO_MAX`."""
     p = copy.deepcopy(proyecto) if proyecto else None
     r = Resultado(roadmap=(p or {}).get("roadmap"), hechos=list((p or {}).get("hechos") or []),
                   hechos_en=dict((p or {}).get("hechos_en") or {}), plan=copy.deepcopy(plan) if plan else None)
     hoy = hoy or date.fromisoformat(momento[:10])
+    if len(c.acciones) > ajustes.asesor_acciones_max:
+        r.errores.append(f"La propuesta tiene {len(c.acciones)} acciones y el tope es {ajustes.asesor_acciones_max}: "
+                         "deja las que más importan y cuenta en `pendiente` lo que se queda fuera.")
+        return r
+    _cargar_temas(r, temas)
     for a in c.acciones:
         errores: list[str] = []
         if a.tipo in DEL_PLAN and not r.plan:
@@ -1005,9 +1203,14 @@ def simular(c: Cambios, proyecto: dict | None, momento: str, plan: dict | None =
             _marcar_paso(a, r, errores, momento)
         elif a.tipo in _HACER_PLAN:
             _HACER_PLAN[a.tipo](a, r, errores, hoy)
+        elif a.tipo in _HACER_TEMAS:
+            _HACER_TEMAS[a.tipo](a, r, errores, hoy)
         else:
             _HACER[a.tipo](a, r, errores)
         r.errores += errores
+    if r.gasto > ajustes.asesor_gasto_max:
+        r.errores.append(f"La propuesta gasta cuota en {r.gasto} cosas (apuntes de lecciones o material de temas) y el "
+                         f"tope es {ajustes.asesor_gasto_max}: deja las que más importan y cuenta en `pendiente` el resto.")
     if r.roadmap and not r.errores:
         r.errores += _como_queda(r)
     if r.plan and r.movidas and not r.errores:

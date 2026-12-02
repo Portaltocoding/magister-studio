@@ -352,6 +352,8 @@ export interface CambioAsesor {
   creado_en: string
   // Lo que miró antes de proponer («tus notas sobre «moto»») y, ya aplicado, los pasos nuevos.
   consultado: string[]
+  // Cómo lo ha pensado: qué miró y por qué en cada vuelta (las propuestas de antes no lo traen).
+  razonamiento?: { que: string; por_que: string }[]
   nuevos: string[]
   // Lo que pedías y se queda fuera de este cambio, con qué hacer.
   pendiente: string | null

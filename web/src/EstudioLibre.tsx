@@ -9,6 +9,7 @@ import {
   enviar,
   ErrorApi,
   lanzarResearch,
+  cambiosDe,
   documentosDeConversacion,
   listarMensajes,
   listarPlanes,
@@ -128,8 +129,10 @@ export default function EstudioLibre({ conversacionId, tipo, alCrear, alCambiar 
       /* sin almacenamiento */
     }
     // Los documentos que el chat preparó en esta conversación cuelgan de sus mensajes (si fallan, el hilo sale igual).
-    Promise.all([listarMensajes(conversacionId), documentosDeConversacion(conversacionId).catch(() => [])])
-      .then(([ms, docs]) => vigente && cargar(ms, docs))
+    // Y los cambios que ofreció el tutor (el ayudante), con su tarjeta, también.
+    Promise.all([listarMensajes(conversacionId), documentosDeConversacion(conversacionId).catch(() => []),
+                 cambiosDe(conversacionId).catch(() => [])])
+      .then(([ms, docs, cambios]) => vigente && cargar(ms, docs, cambios))
       .catch((e) => {
         if (!vigente) return
         // Un enlace a una conversación borrada o que nunca existió: pantalla vacía, no el error del servidor.

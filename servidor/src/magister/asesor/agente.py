@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from magister.asesor import herramientas
 from magister.asesor.cambios import Cambios, Resultado, dia, leccion_hecha, simular
+from magister.cerebro.contratos import Buscador
 from magister.cerebro.estructura import estructurar
 from magister.cerebro.prompts import cargar
 from magister.config import ajustes
@@ -34,8 +35,10 @@ MAX_RANGO = 14  # ver_calendario: como mucho 14 días por lectura
 
 
 class Lectura(BaseModel):
-    herramienta: Literal["buscar_notas", "ver_plan_estudio", "ver_calendario"]
-    consulta: str | None = Field(None, max_length=200, description="buscar_notas: las palabras que buscas")
+    herramienta: Literal["buscar_notas", "ver_plan_estudio", "ver_calendario", "ver_temas", "ver_documentos", "ver_progreso",
+                         "buscar_en_fuentes"]
+    consulta: str | None = Field(None, max_length=200, description="buscar_notas y buscar_en_fuentes: las palabras que "
+                                                                    "buscas; ver_documentos: el tema (nombre o id) o «sin tema»")
     desde: date | None = Field(None, description="ver_calendario: el primer día, AAAA-MM-DD")
     hasta: date | None = Field(None, description=f"ver_calendario: el último (como mucho {MAX_RANGO} días después)")
 
@@ -69,13 +72,13 @@ def _errores_calendario(x: Lectura) -> list[str]:
 
 
 def reglas_paso(p: Paso, hechas: list[dict], ultima: bool, proyecto: dict | None, momento: str,
-                plan: dict | None = None, hoy: date | None = None) -> list[str]:
+                plan: dict | None = None, hoy: date | None = None, temas: dict | None = None) -> list[str]:
     """Lo que tiene que cumplir la decisión de una vuelta. Sin modelo: se prueba sola."""
     salidas = [bool(p.leer), p.cambios is not None, bool((p.no_se_puede or "").strip())]
     if sum(salidas) != 1:
         return ["Devuelve exactamente una de las tres: `leer` (lecturas), `cambios` o `no_se_puede`."]
     if p.cambios is not None:
-        return simular(p.cambios, proyecto, momento, plan, hoy).errores
+        return simular(p.cambios, proyecto, momento, plan, hoy, temas).errores
     if not p.leer:
         return []
     if ultima:
@@ -85,8 +88,8 @@ def reglas_paso(p: Paso, hechas: list[dict], ultima: bool, proyecto: dict | None
         errores.append(f"Como mucho {ajustes.asesor_lecturas} lecturas por vuelta.")
     ya = {_clave(x) for x in hechas}
     for x in p.leer:
-        if x.herramienta == "buscar_notas" and len((x.consulta or "").strip()) < 3:
-            errores.append("buscar_notas necesita en `consulta` las palabras que buscas.")
+        if x.herramienta in ("buscar_notas", "buscar_en_fuentes") and len((x.consulta or "").strip()) < 3:
+            errores.append(f"{x.herramienta} necesita en `consulta` las palabras que buscas.")
         elif x.herramienta == "ver_calendario" and (e := _errores_calendario(x)):
             errores += e
         elif _clave(x) in ya:
@@ -165,29 +168,35 @@ def _entrada(encargo: str, turnos: list[dict], leido: list[tuple[dict, str]], vu
 
 
 async def preparar(encargo: str, turnos: list[dict], proyecto: dict | None, proyecto_id: int | None, hoy: date,
-                   momento: str, plan: dict | None = None) -> AsyncIterator[tuple[str, object]]:
+                   momento: str, plan: dict | None = None, buscador: Buscador | None = None,
+                   temas: dict | None = None) -> AsyncIterator[tuple[str, object]]:
     """Va entregando ("leyendo", [lecturas]) en cada vuelta de lectura y, al final, ("listo", (cambios, cómo quedaría,
     nombre@versión del prompt, lecturas hechas)). Lanza NoSePuede o ErrorEstructura. `plan`: el plan activo
-    (`arnes.leer_plan`), o None."""
+    (`arnes.leer_plan`), o None. `temas`: tus temas y documentos (`arnes.leer_temas`), para simular las acciones de
+    temas sin tocar la base."""
     plantilla = cargar("asesor_cambio")
     sistema = plantilla.rellenar(hoy=f"{hoy.isoformat()} ({dia(hoy)})", proyecto=texto_proyecto(proyecto),
                                  diario=await herramientas.diario(proyecto_id) if proyecto else "(no hay proyecto)",
-                                 plan=texto_plan(plan, hoy), lecturas_por_vuelta=ajustes.asesor_lecturas)
+                                 plan=texto_plan(plan, hoy), lecturas_por_vuelta=ajustes.asesor_lecturas,
+                                 acciones_max=ajustes.asesor_acciones_max, gasto_max=ajustes.asesor_gasto_max)
     plan_id = plan["plan_id"] if plan else None
     leido: list[tuple[dict, str]] = []
     vueltas = max(1, ajustes.asesor_vueltas)
     for vuelta in range(1, vueltas + 1):
         hechas = [x for x, _ in leido]
         paso = await estructurar(sistema, _entrada(encargo, turnos, leido, vuelta, vueltas), Paso,
-                                 reglas=lambda p: reglas_paso(p, hechas, vuelta >= vueltas, proyecto, momento, plan, hoy))
+                                 reglas=lambda p: reglas_paso(p, hechas, vuelta >= vueltas, proyecto, momento, plan, hoy, temas))
         if paso.cambios is not None:
-            yield "listo", (paso.cambios, simular(paso.cambios, proyecto, momento, plan, hoy), plantilla.etiqueta, hechas)
+            yield "listo", (paso.cambios, simular(paso.cambios, proyecto, momento, plan, hoy, temas), plantilla.etiqueta, hechas)
             return
         if paso.no_se_puede:
             raise NoSePuede(paso.no_se_puede.strip())
-        pedidas = [x.model_dump(mode="json", exclude_none=True) for x in paso.leer]
+        # Cada lectura lleva el porqué de su vuelta (el `falta` del modelo): la tarjeta enseña «cómo lo ha pensado».
+        por_que = " ".join(paso.falta.split())[:300]
+        pedidas = [{**x.model_dump(mode="json", exclude_none=True), "por_que": por_que} for x in paso.leer]
         yield "leyendo", pedidas
         textos = await asyncio.gather(*(herramientas.leer(x["herramienta"], proyecto_id, x.get("consulta"), plan_id=plan_id,
-                                                          desde=x.get("desde"), hasta=x.get("hasta")) for x in pedidas))
+                                                          desde=x.get("desde"), hasta=x.get("hasta"), buscador=buscador)
+                                       for x in pedidas))
         leido += list(zip(pedidas, textos))
     raise NoSePuede("no he llegado a una propuesta")  # no debería pasar: la última vuelta solo admite proponer

@@ -298,6 +298,8 @@ async def enviar_mensaje(
                                                "leccion_clave": cuerpo.leccion_clave, "contexto": cuerpo.contexto,
                                                "corregir": cuerpo.corregir and cuerpo.llamada,
                                                "asesor": cuerpo.asesor,
+                                               # Estudio libre por escrito también puede ofrecer cambios (el ayudante).
+                                               "libre": _ofrece_cambios(p.tipo, cuerpo),
                                                "adjuntos": p.adjuntos or [],
                                                "nota_guardada": p.nota is not None},
                                         ahora=hora_actual())
@@ -317,9 +319,15 @@ async def enviar_mensaje(
             yield evento
     # El asesor que hace cosas: si ofreció un cambio (bloque ```cambio), lo prepara para que lo apliques tú. Fuera del
     # turno: la respuesta ya está guardada y la siguiente pregunta no tiene que esperar a esto.
-    if cuerpo.asesor and mensaje_id is not None:
+    # Estudio libre también (spec del ayudante con herramientas): si el tutor acabó en un bloque ```cambio.
+    if (cuerpo.asesor or _ofrece_cambios(p.tipo, cuerpo)) and mensaje_id is not None:
         async for evento in tras_respuesta(cid, cuerpo.proyecto_id, "".join(texto), mensaje_id, turnos, hoy(), cuerpo.plan_activo_id):
             yield evento
+
+
+def _ofrece_cambios(tipo: str, cuerpo) -> bool:
+    """Estudio libre, por escrito: el tutor puede ofrecer cambios como el asesor. En la llamada, por voz o en el asesor, no."""
+    return tipo == "libre" and not (cuerpo.asesor or cuerpo.llamada or cuerpo.voz)
 
 
 async def _con_nota(nota: dict, eventos: AsyncIterator[dict]) -> AsyncIterator[dict]:

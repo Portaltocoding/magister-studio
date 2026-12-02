@@ -158,6 +158,10 @@ class Ajustes(BaseSettings):
     # lecturas por vuelta. Con 3 vueltas: leer, leer y proponer.
     asesor_vueltas: int = 3
     asesor_lecturas: int = 2
+    # Topes de una propuesta (ayudante con herramientas): acciones como mucho y cuántas pueden gastar cuota al aplicarse
+    # (apuntes de una lección, material de un tema).
+    asesor_acciones_max: int = 25
+    asesor_gasto_max: int = 2
     # Research (Parte III)
     research_pasos: int = 12
     research_llamadas: int = 8

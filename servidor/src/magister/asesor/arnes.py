@@ -7,6 +7,9 @@
 - Aplicar o deshacer dos veces no hace nada la segunda: el estado ya no es el que toca.
 - En el plan activo: mover y marcar se deshacen (vuelven a como estaban si el calendario no ha cambiado después), lo
   apuntado en la agenda se borra, y unos apuntes preparados no se deshacen (ya han gastado cuota).
+- Tus temas y documentos (spec 2026-12-02): un tema creado se borra si sigue sin documentos, plan ni conversaciones; un
+  documento movido vuelve a su tema si nadie lo ha movido después; las lecturas repartidas se borran si siguen sin
+  hacer; el material de un tema (fichas, apuntes, diapositivas) no se deshace (ya ha gastado cuota).
 """
 
 from collections.abc import Awaitable, Callable
@@ -16,7 +19,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select, text
 
 from magister.asesor import herramientas
-from magister.asesor.cambios import (Cambios, Resultado, deshacer_hechos, deshacible, en_breve, hechos_tocados, huella,
+from magister.asesor.cambios import (DE_TEMAS, Cambios, Resultado, deshacer_hechos, deshacible, en_breve, hechos_tocados, huella,
                                      huella_de, simular, sin_ids, usa_plan)
 from magister.config import ajustes
 from magister.datos import plan as dp
@@ -26,13 +29,18 @@ from magister.datos.modelos import Tema
 from magister.datos.notas import Nota
 from magister.datos.plan import PlanFila, SesionFila
 from magister.datos.proyectos import Decision, Proyecto
+from magister.datos.fuentes import Documento
 from magister.datos.sesion import nueva_sesion
+from magister.datos.temas import clave_tema
 from magister.proyectos.estado import GENERANDO, TrabajoDelProyecto, nivel_intacto, trabajo_de
 from magister.proyectos.roadmap import ids_de
 
 # Encola la preparación de los apuntes de una lección (plan_id, clave) y devuelve el id del trabajo. La pone la API,
 # que es quien sabe encolar material (la misma función que el botón de Lecciones).
 Preparador = Callable[[int, str], Awaitable[int]]
+# Crea el documento del chat (apuntes, fichas o diapositivas de un tema) y lo encola: (conversacion_id, mensaje_id, tipo,
+# tema, versiones) -> id del documento. También lo pone la API (`trabajos` no se importa desde aquí).
+PreparadorDocumento = Callable[[int, int | None, str, str, list[int]], Awaitable[int]]
 DIAS_AGENDA = 30  # lo apuntado en la agenda que se mira para no apuntarlo dos veces
 
 
@@ -55,6 +63,9 @@ def salida(c: CambioAsesor) -> dict:
             "proyecto_id": c.proyecto_id, "motivo_estado": c.motivo_estado, "creado_en": c.creado_en.isoformat(),
             # Lo que miró antes de proponer, en palabras; y, ya aplicado, lo nuevo (para enseñártelo en la pantalla).
             "consultado": [herramientas.descripcion(x) for x in (c.lecturas or [])], "pendiente": c.pendiente,
+            # Cómo lo ha pensado: qué miró y por qué, vuelta a vuelta (las propuestas de antes no lo traen).
+            "razonamiento": [{"que": herramientas.descripcion(x), "por_que": x["por_que"]}
+                             for x in (c.lecturas or []) if x.get("por_que")],
             "nuevos": (c.deshacer or {}).get("nuevos", []) if c.estado == "aplicada" else [],
             # El plan que toca (las pantallas del plan se recargan al aplicarlo) y si «Deshacer» deshace algo.
             "plan_id": c.plan_id, "deshacible": deshacible(c.lineas or [])}
@@ -112,6 +123,27 @@ async def leer_plan(plan_id: int | None, hoy: date) -> dict | None:
         return None
     async with nueva_sesion() as s:
         return await _plan_de(s, plan_id, hoy)
+
+
+async def _temas_de(s, hoy: date) -> dict:
+    """Tus temas, tus documentos (con su última versión utilizable y su longitud) y lo que ya tienes sin hacer en la
+    agenda desde hoy, como los simula `cambios`."""
+    temas = (await s.execute(select(Tema.id, Tema.nombre).order_by(Tema.id))).all()
+    docs = (await s.execute(text(
+        "select d.id, d.titulo, d.tema_id, length(coalesce(u.texto, '')), u.id from documentos d left join lateral ("
+        "select v.id, v.texto from versiones v where v.documento_id = d.id and v.estado not in ('cuarentena', 'retirada') "
+        "order by v.id desc limit 1) u on true order by d.id"))).all()
+    agenda = (await s.execute(select(Evento.fecha, Evento.titulo).where(Evento.fecha >= hoy, Evento.hecho.is_(False)))).all()
+    return {"temas": [{"id": i, "nombre": n} for i, n in temas],
+            "documentos": [{"id": i, "titulo": t, "tema_id": tid, "caracteres": int(n or 0), "version_id": v}
+                           for i, t, tid, n, v in docs],
+            "agenda": [{"fecha": f.isoformat(), "titulo": t} for f, t in agenda]}
+
+
+async def leer_temas(hoy: date) -> dict:
+    """Los temas y documentos que necesita `simular` para las acciones de temas (se leen antes; `simular` no toca la base)."""
+    async with nueva_sesion() as s:
+        return await _temas_de(s, hoy)
 
 
 def _datos(p: Proyecto | None) -> dict | None:
@@ -201,9 +233,11 @@ def _estado_sesion(x: dict) -> dict:
     return {"id": x["id"], "fecha": x["fecha"], "inicio": x["inicio"], "estado": x["estado"]}
 
 
-async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None = None) -> dict:
+async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None = None,
+                  preparar_documento: PreparadorDocumento | None = None) -> dict:
     """`momento`: cuándo lo apruebas (la fecha de un paso que se marca como hecho; y tu día, para no mover nada al
-    pasado). `preparar`: cómo se encolan unos apuntes, si el cambio lo pide."""
+    pasado). `preparar`: cómo se encolan unos apuntes, si el cambio lo pide. `preparar_documento`: cómo se encola el
+    material de un tema."""
     async with nueva_sesion() as s, s.begin():
         c = await _bloquear(s, cambio_id)
         if c.estado != "propuesta":
@@ -213,7 +247,8 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
         cambios = Cambios.model_validate({"resumen": c.resumen, "acciones": c.acciones, "pendiente": c.pendiente})
         hoy = _hoy(momento)
         plan = await _plan_de(s, c.plan_id, hoy, bloquear=True)
-        r = simular(cambios, datos, momento.isoformat(timespec="seconds"), plan, hoy)
+        temas = await _temas_de(s, hoy) if any(a.tipo in DE_TEMAS for a in cambios.acciones) else None
+        r = simular(cambios, datos, momento.isoformat(timespec="seconds"), plan, hoy, temas)
         motivo = None
         if c.plan_id is not None and plan is None:
             motivo = "ese plan de estudio ya no es el activo (lo cambiaste o lo borraste): pídemelo otra vez"
@@ -232,6 +267,8 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
             raise ErrorCambio(409, choque)
         if r.preparar and preparar is None:
             raise ErrorCambio(409, "desde aquí no puedo preparar apuntes: pídelo en «Lecciones»")
+        if r.material and preparar_documento is None:
+            raise ErrorCambio(409, "desde aquí no puedo preparar material: pídelo en el chat de Estudio libre")
         decisiones, notas = [], []
         for d in r.decisiones:
             fila = Decision(proyecto_id=p.id, **d)
@@ -251,6 +288,8 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
         await s.flush()
         deshacer: dict = {"decisiones": [d.id for d in decisiones], "notas": [n.id for n in notas],
                           "eventos": [e.id for e in eventos]}
+        if r.temas_nuevos or r.movimientos or r.lecturas:
+            deshacer |= await _aplicar_temas(s, r)
         if p is not None and datos is not None:
             antes = ids_de((datos["roadmap"] or {}).get("niveles", []))
             nuevos = [x["id"] for n in (r.roadmap or {}).get("niveles", []) for b in n["bloques"] for x in b["pasos"]
@@ -277,12 +316,70 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
             # sale el mismo trabajo). No se deshacen.
             if r.preparar:
                 deshacer["trabajos"] = [await preparar(plan["plan_id"], clave) for clave in r.preparar]
+        if r.material:  # lo último antes de confirmar: crea documentos del chat y los encola (no se deshace)
+            deshacer["documentos"] = [await preparar_documento(c.conversacion_id, c.mensaje_id, m["material"], m["tema"],
+                                                               m["versiones"]) for m in r.material]
         c.estado, c.deshacer, c.decidido_en, c.motivo_estado = "aplicada", deshacer, momento, None
         await s.flush()
         # Marcar una lección hecha es lo de su botón de Roadmap (`datos.plan`); confirma la transacción entera.
         for clave in marcar_hechas:
             await dp.marcar_leccion_hecha(s, plan["plan_id"], clave)
         return salida(c)
+
+
+async def _aplicar_temas(s, r: Resultado) -> dict:
+    """Crea los temas nuevos, mueve los documentos y apunta las lecturas, y devuelve cómo deshacerlo."""
+    por_clave: dict[str, Tema] = {}
+    for tema in (await s.scalars(select(Tema).order_by(Tema.id))).all():
+        por_clave.setdefault(clave_tema(tema.nombre), tema)
+    creados = []
+    for nombre in r.temas_nuevos:
+        tema = Tema(nombre=nombre)
+        s.add(tema)
+        await s.flush()
+        por_clave[clave_tema(nombre)] = tema
+        creados.append(tema.id)
+
+    def id_de(nombre: str | None) -> int | None:
+        return por_clave[clave_tema(nombre)].id if nombre else None
+
+    movidos = []
+    if r.movimientos:
+        filas = {f.id: f for f in (await s.scalars(select(Documento).where(Documento.id.in_(list(r.movimientos)))
+                                                   .with_for_update())).all()}
+        for documento_id, destino in r.movimientos.items():
+            f = filas[documento_id]
+            movidos.append({"documento_id": documento_id, "antes": f.tema_id, "despues": id_de(destino)})
+            f.tema_id = id_de(destino)
+    lecturas = [Evento(fecha=date.fromisoformat(x["fecha"]), hora=time.fromisoformat(x["hora"]) if x["hora"] else None,
+                       titulo=x["titulo"], tipo="deber", tema_id=id_de(x["tema"])) for x in r.lecturas]
+    s.add_all(lecturas)
+    await s.flush()
+    return {"temas_creados": creados, "movidos": movidos, "lecturas": [e.id for e in lecturas]}
+
+
+async def _deshacer_temas(s, info: dict) -> None:
+    """Lo contrario de `_aplicar_temas`: los documentos vuelven a su tema si nadie los ha movido después, se borran las
+    lecturas que sigan sin hacer y los temas creados que sigan vacíos (sin documentos, plan ni conversaciones)."""
+    if info.get("movidos"):
+        filas = {f.id: f for f in (await s.scalars(select(Documento).where(
+            Documento.id.in_([x["documento_id"] for x in info["movidos"]])).with_for_update())).all()}
+        for x in info["movidos"]:
+            if (f := filas.get(x["documento_id"])) is not None and f.tema_id != x["despues"]:
+                raise ErrorCambio(409, f"has movido «{f.titulo}» de tema después de aplicarlo: déjalo donde lo pusiste "
+                                       "o devuélvelo a mano desde «Biblioteca»")
+        for x in info["movidos"]:
+            if (f := filas.get(x["documento_id"])) is not None:
+                f.tema_id = x["antes"] if x["antes"] is not None and await s.get(Tema, x["antes"]) is not None else None
+        await s.flush()
+    if info.get("lecturas"):
+        await s.execute(delete(Evento).where(Evento.id.in_(info["lecturas"]), Evento.hecho.is_(False)))
+    for tema_id in info.get("temas_creados") or []:
+        en_uso = await s.scalar(text(
+            "select exists(select 1 from documentos where tema_id = :t) or exists(select 1 from planes where tema_id = :t) "
+            "or exists(select 1 from conversaciones where tema_id = :t)"), {"t": tema_id})
+        if not en_uso:
+            await s.execute(delete(Tema).where(Tema.id == tema_id))
 
 
 async def descartar(cambio_id: int, momento: datetime) -> dict:
@@ -339,6 +436,7 @@ async def deshacer(cambio_id: int, momento: datetime) -> dict:
                 f = filas[x["id"]]
                 f.fecha, f.inicio = date.fromisoformat(x["fecha"]), time.fromisoformat(x["inicio"]) if x["inicio"] else None
                 f.estado = x["estado"]
+        await _deshacer_temas(s, info)
         if info.get("eventos"):
             await s.execute(delete(Evento).where(Evento.id.in_(info["eventos"])))
         if info.get("decisiones"):

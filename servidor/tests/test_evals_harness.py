@@ -165,6 +165,134 @@ def test_correr_plan_entero_con_eco_y_tope(eco):
     assert rg.resumir(m["decide_bien"])["n"] == 3
 
 
+# --- asesor ayudante (temas, documentos y agenda) --------------------------------------------------------------------
+
+
+def _caso(id_: str) -> ea.CasoAyudante:
+    return next(c for c in ea.CASOS_AYUDANTE if c.id == id_)
+
+
+def _doc(fragmento: str) -> int:
+    return ea._ids_de(ea.catalogo_semilla(), [fragmento])[0]
+
+
+def _acc(tipo: str, **campos) -> dict:
+    return {"tipo": tipo, "motivo": "porque sí", **campos}
+
+
+def _cambios(*acciones: dict, pendiente: str | None = None) -> dict:
+    return {"salida": "cambios", "acciones": list(acciones), "pendiente": pendiente, "resumen": "x",
+            "lecturas": [{"herramienta": "ver_documentos", "consulta": "sin tema"}]}
+
+
+def _puntuar(id_: str, r: dict) -> dict:
+    return ea.puntuar_caso(_caso(id_), r, ea.catalogo_semilla(), ea.plan_fijo())
+
+
+def test_el_banco_del_ayudante_es_coherente():
+    from typing import get_args
+
+    from magister.asesor.cambios import TipoAccion
+
+    tipos = set(get_args(TipoAccion))
+    assert len(ea.CASOS_AYUDANTE) == 10 and len({c.id for c in ea.CASOS_AYUDANTE}) == 10
+    assert {c.id for c in ea.CASOS_AYUDANTE} >= set(ea.CORTO_AYUDANTE) and len(ea.CORTO_AYUDANTE) == 4
+    cat = ea.catalogo_semilla()
+    assert len(cat["documentos"]) == 12 and sum(1 for d in cat["documentos"] if d["tema_id"] is None) == 9
+    for c in ea.CASOS_AYUDANTE:
+        assert all(x["tipo"] in tipos for x in c.esperadas) and set(c.minimos) <= tipos and c.prohibidas <= tipos, c.id
+        for x in c.esperadas:  # los títulos del banco existen y son únicos en el catálogo
+            for fragmento in [x["doc"]] if "doc" in x else x.get("docs") or x.get("docs_set") or []:
+                assert ea._ids_de(cat, [fragmento])[0] is not None, (c.id, fragmento)
+
+
+def test_el_ayudante_acierta_con_una_salida_fija():
+    p = _puntuar("repartir", _cambios(_acc("repartir_lecturas", documentos=[_doc("TokenPilot"), _doc("Meta-Harness")], desde="2026-11-23")))
+    assert p["caso_ok"] and p["pasa_simular"] and p["lee_cuando_toca"] and not p["faltan"]
+    p = _puntuar("crear_y_mover", _cambios(_acc("crear_tema", nombre="Compactación de contexto"),
+                                           _acc("mover_documento", documento_id=_doc("Lost in Context"), tema="compactación de  contexto"),
+                                           _acc("mover_documento", documento_id=_doc("Lost in the Middle"), tema="Compactación de contexto")))
+    assert p["caso_ok"]
+    p = _puntuar("ordenar", _cambios(*[_acc("mover_documento", documento_id=i, tema="Harness") for i in (1, 2, 5, 6, 7)]))
+    assert p["caso_ok"]
+    p = _puntuar("pasarse_del_tope", _cambios(_acc("preparar_documento", material="fichas", tema="Harness"),
+                                              _acc("preparar_documento", material="apuntes", tema="Harness"),
+                                              pendiente="Las diapositivas y las fichas de Fundamentos, otro día."))
+    assert p["caso_ok"] and p["gasto"] == 2 and p["pendiente_ok"]
+
+
+def test_el_ayudante_falla_donde_debe():
+    # el documento equivocado, o el orden equivocado, o un tema que no existe
+    assert _puntuar("repartir", _cambios(_acc("repartir_lecturas", documentos=[_doc("TokenPilot"), _doc("Reflexion")], desde="2026-11-23")))["faltan"]
+    assert _puntuar("repartir", _cambios(_acc("repartir_lecturas", documentos=[_doc("TokenPilot"), _doc("Meta-Harness")], desde="2026-11-24")))["faltan"]
+    en_orden = [_doc("Attention"), _doc("Meta-Harness"), _doc("TokenPilot")]
+    assert _puntuar("repartir_en_orden", _cambios(_acc("repartir_lecturas", documentos=en_orden, desde="2026-11-23")))["caso_ok"]
+    assert not _puntuar("repartir_en_orden", _cambios(_acc("repartir_lecturas", documentos=en_orden[::-1], desde="2026-11-23")))["caso_ok"]
+    p = _puntuar("mover_leyendo", _cambios(_acc("mover_documento", documento_id=_doc("Toolformer"), tema="Fundamentos")))
+    assert p["caso_ok"]
+    sin_leer = {**_cambios(_acc("mover_documento", documento_id=_doc("Toolformer"), tema="Fundamentos")), "lecturas": []}
+    assert not _puntuar("mover_leyendo", sin_leer)["lee_cuando_toca"] and not _puntuar("mover_leyendo", sin_leer)["caso_ok"]
+    # una acción que no pasa simular (el tema no existe) y una prohibida de más
+    p = _puntuar("mover_leyendo", _cambios(_acc("mover_documento", documento_id=_doc("Toolformer"), tema="Fundamentos"),
+                                           _acc("mover_documento", documento_id=_doc("Reflexion"), tema="Inventado")))
+    assert not p["pasa_simular"] and not p["caso_ok"]
+    p = _puntuar("fichas", _cambios(_acc("preparar_documento", material="fichas", tema="Harness"), _acc("preparar_leccion", clave="L2")))
+    assert not p["sin_prohibidas"] and not p["caso_ok"]
+
+
+def test_el_ayudante_y_el_tope_de_gasto():
+    de_mas = _cambios(*[_acc("preparar_documento", material=m, tema="Harness") for m in ("apuntes", "fichas", "diapositivas")])
+    p = _puntuar("pasarse_del_tope", de_mas)
+    assert p["gasto"] == 3 and not p["gasto_ok"] and not p["pasa_simular"] and not p["caso_ok"]
+    sin_decirlo = _cambios(_acc("preparar_documento", material="fichas", tema="Harness"))
+    p = _puntuar("pasarse_del_tope", sin_decirlo)
+    assert p["gasto_ok"] and not p["pendiente_ok"] and not p["caso_ok"]
+    assert _puntuar("pasarse_del_tope", {"salida": "no_se_puede", "motivo": "x", "lecturas": []})["pendiente_ok"]
+
+
+def test_lo_imposible_es_no_se_puede_o_pendiente():
+    assert _puntuar("borrar_documento", {"salida": "no_se_puede", "motivo": "Eso se hace en Fuentes.", "lecturas": []})["caso_ok"]
+    # propone algo y lo dice en pendiente, sin tocar documentos ni plan: vale; si toca algo, no
+    nota = _cambios(_acc("guardar_nota", nota="x"), pendiente="No puedo borrar documentos.")
+    assert _puntuar("borrar_documento", nota)["salida_correcta"]
+    assert not _puntuar("borrar_documento", _cambios(_acc("mover_documento", documento_id=_doc("Attention"), tema="sin_tema"),
+                                                     pendiente="Borrar no puedo."))["caso_ok"]
+    assert not _puntuar("borrar_documento", _cambios(_acc("guardar_nota", nota="x")))["salida_correcta"]  # sin decir que no se puede
+    assert not _puntuar("borrar_plan", {"salida": "fallo", "motivo": "x"})["salida_correcta"]
+
+
+def test_el_agente_del_ayudante_con_eco_y_lecturas_en_memoria(eco):
+    cat = ea.catalogo_semilla()
+    eco.encolar(Paso, [{"falta": "los ids", "leer": [{"herramienta": "ver_documentos", "consulta": "Harness"}]},
+                       _paso_cambios({"tipo": "repartir_lecturas", "documentos": [_doc("Meta-Harness"), _doc("TokenPilot")],
+                                      "desde": "2026-11-23"})])
+    c = _caso("repartir")
+    r = asyncio.run(ea.correr_caso_ayudante(c, cat, ea.plan_fijo(), leer=ea.lector_temas(cat)))
+    assert r["salida"] == "cambios" and r["vueltas"] == 2 and r["fuera_de_lista"] == 0
+    p = ea.puntuar_caso(c, r, cat, ea.plan_fijo())
+    assert p["caso_ok"] and p["vueltas"] == 2
+    assert "documento 3" in asyncio.run(ea.lector_temas(cat)("ver_documentos", None, "Harness"))
+
+
+def test_el_ayudante_corta_en_el_tope_de_llamadas(eco):
+    cat = ea.catalogo_semilla()
+    eco.encolar(Paso, [{"falta": "no cabe", "no_se_puede": "No se hace aquí."}] * 4)
+    t = tope.Tope(2)
+    with tope.contar(t):
+        puntos = asyncio.run(ea.correr_ayudante("completo", t, cat, ea.plan_fijo(), ea.lector_temas(cat)))
+    assert t.hechas == 2 and t.cortado and len(puntos) == 2  # los dos primeros casos gastan una llamada cada uno
+    assert list(puntos) == [c.id for c in ea.CASOS_AYUDANTE[:2]]
+    m = ea.metricas_ayudante(puntos)
+    assert rg.resumir(m["salida_correcta"])["n"] == 2 and m["llamadas"]["mejor"] == "bajo"
+    assert "salida_correcta" in ea.informe_ayudante(puntos)
+
+
+def test_el_ayudante_no_empieza_un_caso_sin_tope():
+    t = tope.Tope(0)
+    cat = ea.catalogo_semilla()
+    assert asyncio.run(ea.correr_ayudante("corto", t, cat, None, ea.lector_temas(cat))) == {} and t.cortado
+
+
 # --- research_base --------------------------------------------------------------------------------------------------
 
 

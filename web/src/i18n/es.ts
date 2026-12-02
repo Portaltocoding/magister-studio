@@ -900,6 +900,8 @@ export const es = {
   'asesor.noSeDeshace': 'Esto no se deshace.',
   'asesor.seQuedaFuera': 'Se queda fuera: {texto}',
   'asesor.heMirado': 'He mirado {lista}.',
+  'asesor.comoLoHaPensado': 'Cómo lo ha pensado',
+  'asesor.miroPorque': 'Miró {que}: {por_que}',
   'asesor.y': ' y ',
   'asesor.otraVez': 'Prepararlo otra vez',
   'asesor.aplicando': 'Aplicando…',

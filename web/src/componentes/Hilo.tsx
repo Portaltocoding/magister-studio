@@ -21,6 +21,8 @@ import { BotonGuardar, GuardarMarcado, usarGuardadas } from './GuardarNota.tsx'
 import { demasiadoLargo, largoMensaje, LIMITE_MENSAJE } from './turnos.ts'
 import DocumentoChatTarjeta from './DocumentoChat.tsx'
 import BorradorProyectoTarjeta from './BorradorProyecto.tsx'
+import TarjetaCambio from './TarjetaCambio.tsx'
+import type { CambioAsesor } from '../api.ts'
 import PropuestaTemasTarjeta from './PropuestaTemas.tsx'
 import type { PropuestaTemas } from './temasChat.ts'
 import FocoDocumentoBotones from './FocoDocumentoBotones.tsx'
@@ -51,6 +53,10 @@ export interface Burbuja {
   foco?: DocumentoFoco[]
   // La propuesta de temas («haz un tema», «mételos en X») con su botón «Aplicar».
   temas?: PropuestaTemas
+  // El cambio que ofreció el tutor con un bloque `cambio` (el ayudante): preparándose, preparado o el porqué de que no.
+  cambio?: CambioAsesor
+  preparandoCambio?: string
+  avisoCambio?: string
 }
 
 interface Props {
@@ -106,6 +112,7 @@ function CuerpoTutor({
         if (isValidElement<{ className?: string; children?: ReactNode }>(hijo)) {
           const clase = hijo.props.className ?? ''
           const texto = String(hijo.props.children ?? '')
+          if (clase.includes('language-cambio')) return null // el encargo es para el servidor: lo que ves es la tarjeta
           if (clase.includes('language-test')) return <TestRapido texto={texto} completo={completo} />
           if (clase.includes('language-svg')) return <Diagrama svg={texto} completo={completo} />
           if (clase.includes('language-diagrama')) {
@@ -354,6 +361,20 @@ export default function Hilo({
             {b.acciones && b.acciones.length > 0 && b.estado === 'completo' && <Acciones acciones={b.acciones} />}
             {b.rol === 'tutor' && b.documentos?.map((d) => <DocumentoChatTarjeta key={d.id} inicial={d} alReintentar={escribiendo ? undefined : alEnviar} />)}
             {b.rol === 'tutor' && b.proyecto && <BorradorProyectoTarjeta borrador={b.proyecto} mensajeId={mid} />}
+            {b.rol === 'tutor' && b.preparandoCambio && (
+              <p className="nota" role="status">
+                {b.preparandoCambio}
+              </p>
+            )}
+            {b.rol === 'tutor' && b.avisoCambio && <p className="nota">{t('asesor.noPudePreparar', { motivo: b.avisoCambio })}</p>}
+            {b.rol === 'tutor' && b.cambio && (
+              <CambioEnHilo
+                key={b.cambio.id}
+                inicial={b.cambio}
+                pedido={burbujas.slice(0, i).reverse().find((x) => x.rol === 'usuario')?.contenido}
+                alEnviar={escribiendo ? undefined : alEnviar}
+              />
+            )}
             {b.rol === 'tutor' && b.temas && <PropuestaTemasTarjeta key={mid ?? b.clave} inicial={b.temas} mensajeId={mid} />}
             {b.rol === 'tutor' && b.foco && b.foco.length > 0 && <FocoDocumentoBotones documentos={b.foco} />}
             {guardable && b.rol === 'tutor' && b.estado === 'completo' && mid != null && b.contenido.trim() && (
@@ -516,4 +537,11 @@ function Esperando({ fase, espera, alParar }: { fase?: string | null; espera?: E
       )}
     </div>
   )
+}
+
+// La tarjeta del cambio en el hilo: lleva su propio estado (aplicar, descartar, deshacer). «Prepararlo otra vez», cuando
+// caduca, vuelve a mandar lo que pediste.
+function CambioEnHilo({ inicial, pedido, alEnviar }: { inicial: CambioAsesor; pedido?: string; alEnviar?: (texto: string) => void }) {
+  const [cambio, setCambio] = useState(inicial)
+  return <TarjetaCambio cambio={cambio} alCambiar={setCambio} alRepetir={() => pedido && alEnviar?.(pedido)} />
 }

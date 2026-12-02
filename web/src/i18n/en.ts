@@ -901,6 +901,8 @@ export const en: Record<keyof typeof es, string> = {
   'asesor.noSeDeshace': 'This cannot be undone.',
   'asesor.seQuedaFuera': 'Left out: {texto}',
   'asesor.heMirado': 'I looked at {lista}.',
+  'asesor.comoLoHaPensado': 'How it worked it out',
+  'asesor.miroPorque': 'Looked at {que}: {por_que}',
   'asesor.y': ' and ',
   'asesor.otraVez': 'Prepare it again',
   'asesor.aplicando': 'Applying…',

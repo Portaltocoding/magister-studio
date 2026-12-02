@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { t, type Clave } from '../i18n/i18n.ts'
-import { ErrorApi, EVENTO_NOTAS, type EventoTutor, type Mensaje, type Propuesta } from '../api.ts'
+import { ErrorApi, EVENTO_NOTAS, type CambioAsesor, type EventoTutor, type Mensaje, type Propuesta } from '../api.ts'
 import type { Burbuja } from './Hilo.tsx'
 import { porMensaje, type DocumentoChat } from './documentosChat.ts'
 import { documentosFoco } from './focoDocumento.ts'
@@ -14,7 +14,7 @@ export const mensajeYaAceptado = () => t('pensando.yaAceptado')
 let contador = 0
 const claveNueva = () => `tmp-${++contador}`
 
-export const aBurbuja = (m: Mensaje, documentos: DocumentoChat[] = []): Burbuja => ({
+export const aBurbuja = (m: Mensaje, documentos: DocumentoChat[] = [], cambio?: CambioAsesor): Burbuja => ({
   clave: `m-${m.id}`,
   rol: m.rol,
   contenido: m.contenido,
@@ -26,6 +26,7 @@ export const aBurbuja = (m: Mensaje, documentos: DocumentoChat[] = []): Burbuja 
   documentos: documentos.length ? documentos : undefined,
   proyecto: m.respuestas_rapidas?.proyecto,
   temas: m.respuestas_rapidas?.temas,
+  cambio,
   foco: documentosFoco(m.respuestas_rapidas).length ? documentosFoco(m.respuestas_rapidas) : undefined,
 })
 
@@ -102,6 +103,11 @@ export function usarConversacion(
               actualizarUltima((b) => ({ ...b, contenido: b.contenido + ev.t }))
               break
             case 'fase': {
+              // El cambio que ofreció el tutor (Estudio libre, el ayudante): se prepara después de la respuesta, en su burbuja.
+              if (ev.nodo === 'preparar_cambio') {
+                actualizarUltima((b) => ({ ...b, preparandoCambio: ev.detalle ?? t('asesor.preparandoCambio') }))
+                break
+              }
               const nombre = nombreFase(ev.nodo)
               setFase(nombre)
               setEspera((e) => (e.pasos[e.pasos.length - 1] === nombre ? e : { ...e, pasos: [...e.pasos, nombre] }))
@@ -124,6 +130,14 @@ export function usarConversacion(
               break
             case 'foco_documento':
               actualizarUltima((b) => ({ ...b, foco: ev.documentos }))
+              break
+            case 'cambio': {
+              const { tipo: _tipo, ...cambio } = ev
+              actualizarUltima((b) => ({ ...b, preparandoCambio: undefined, cambio }))
+              break
+            }
+            case 'cambio_fallido':
+              actualizarUltima((b) => ({ ...b, preparandoCambio: undefined, avisoCambio: ev.detalle }))
               break
             case 'proyecto_borrador':
               actualizarUltima((b) => ({ ...b, proyecto: { nombre: ev.nombre, idea: ev.idea } }))
@@ -230,9 +244,11 @@ export function usarConversacion(
   }, [turnos])
 
   // El hilo guardado (al abrir o recargar): las respuestas rápidas del último mensaje, si es del tutor, vuelven a salir.
-  const cargar = useCallback((ms: Mensaje[], documentos: DocumentoChat[] = []) => {
+  const cargar = useCallback((ms: Mensaje[], documentos: DocumentoChat[] = [], cambios: CambioAsesor[] = []) => {
     const deCada = porMensaje(documentos)
-    setBurbujas(ms.map((m) => aBurbuja(m, deCada.get(m.id) ?? [])))
+    // El cambio de cada mensaje (si el tutor ofreció uno): el último que cuelga de él.
+    const cambioDe = new Map(cambios.filter((c) => c.mensaje_id != null).map((c) => [c.mensaje_id as number, c]))
+    setBurbujas(ms.map((m) => aBurbuja(m, deCada.get(m.id) ?? [], cambioDe.get(m.id))))
     setOpciones(respuestasDelUltimo(ms))
   }, [])
 

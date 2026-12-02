@@ -8,6 +8,8 @@
     uv run python -m evals.asesor plan              el plan de estudio y la agenda, PUNTUADO por código y SIN base
                                                     (corto: 3 mensajes y 3 encargos, tope 15; completo: 9 y 9, tope 90)
     uv run python -m evals.asesor plan --solo decidir|agente
+    uv run python -m evals.asesor ayudante          temas, documentos y agenda: 10 peticiones abiertas PUNTUADAS por código, sobre la
+                                                    base de pruebas sembrada (corto: 4 casos, tope 15; completo: 10, tope 45)
 
 Es un harness a mano, como `evals.tono` y `evals.fidelidad`: llama a `claude -p` de verdad y GASTA CUOTA. Cada modo
 tiene un tope duro de llamadas (`--max-llamadas`); al llegar, corta limpio y dice cuántas ha hecho.
@@ -304,7 +306,7 @@ def calendario_de(plan: dict, desde: date, hasta: date) -> str:
 def lector(plan: dict):
     """Sustituye a `herramientas.leer` en el modo plan: todo sale del plan en memoria."""
 
-    async def leer(herramienta, proyecto_id, consulta, plan_id=None, desde=None, hasta=None) -> str:
+    async def leer(herramienta, proyecto_id, consulta, plan_id=None, desde=None, hasta=None, buscador=None) -> str:
         if herramienta == "ver_calendario":
             inicio = date.fromisoformat(desde)
             return calendario_de(plan, inicio, date.fromisoformat(hasta) if hasta else inicio)
@@ -559,8 +561,363 @@ async def principal_plan(args) -> None:
         print(f"Guardada para comparar: {regresion.guardar(ej)}")
 
 
+# --- Modo `ayudante`: temas, documentos y agenda, puntuado por código sobre la base de PRUEBAS ----------------------------
+#
+# Spec 2026-12-02 (ayudante con herramientas), fase 5. Se siembra la base de pruebas (12 documentos de papers con su versión
+# «lista», dos temas, algo en la agenda y un plan de Cálculo) y 10 peticiones abiertas, como las escribiría el tutor en el
+# bloque `cambio`. Para cada una corre `agente.preparar` con el modelo de verdad y puntúa por código (nunca con el modelo):
+# la salida esperada, las acciones que tienen que estar (y sobre qué documentos o temas), las prohibidas, que la propuesta
+# pase `simular`, el gasto dentro del tope, que lea antes cuando hace falta, y cuántas vueltas y llamadas le cuesta.
+
+# (título, texto corto, tema) en el orden de los ids: el documento 1 es el primero. Los temas se crean antes, en orden.
+TEMAS_AYUDANTE = ["Harness", "Fundamentos"]
+DOCUMENTOS_AYUDANTE = [
+    ("ReAct: Synergizing Reasoning and Acting in Language Models", "Intercala razonamiento y acciones: el modelo piensa, llama a una herramienta y lee lo que devuelve antes de seguir.", None),
+    ("Lost in the Middle: How Language Models Use Long Contexts", "Los modelos usan peor lo que queda en medio de un contexto largo que lo del principio o el final.", None),
+    ("Meta-Harness: End-to-End Optimization of Model Harnesses", "Busca automáticamente el arnés (prompts, herramientas, memoria) que rodea al modelo, no el modelo.", "Harness"),
+    ("TokenPilot: Budgeting Tokens in Agent Loops", "Reparte un presupuesto de tokens entre las vueltas de un agente y corta las que no aportan.", "Harness"),
+    ("Lost in Context Compaction", "Al resumir el contexto de un agente largo se pierden detalles que luego hacen falta.", None),
+    ("Towards a Science of Scaling Agent Systems", "Mide cuándo añadir más agentes mejora el resultado y cuándo solo añade coste y errores.", None),
+    ("DeepSeek-R1: Incentivizing Reasoning Capability via Reinforcement Learning", "Entrena el razonamiento con aprendizaje por refuerzo y recompensas verificables.", None),
+    ("Attention Is All You Need", "Presenta el Transformer: atención en lugar de recurrencia para modelar secuencias.", "Fundamentos"),
+    ("Toolformer: Language Models Can Teach Themselves to Use Tools", "El modelo aprende solo cuándo llamar a una herramienta, a partir de ejemplos que él mismo genera.", None),
+    ("Reflexion: Language Agents with Verbal Reinforcement Learning", "El agente guarda una reflexión en texto tras cada fallo y la usa en el intento siguiente.", None),
+    ("Self-RAG: Learning to Retrieve, Generate, and Critique", "El modelo decide cuándo recuperar y se critica a sí mismo lo que recupera y lo que escribe.", None),
+    ("Chain-of-Thought Prompting Elicits Reasoning in Large Language Models", "Pedir los pasos intermedios en el ejemplo mejora el razonamiento de los modelos grandes.", None),
+]
+AGENDA_AYUDANTE = [("2026-11-25", "Entrega del informe de prácticas", "deber"), ("2026-12-03", "Examen de inglés", "examen")]
+HOY_AYUDANTE = HOY_PLAN
+
+
+def catalogo_semilla() -> dict:
+    """Lo que devolvería `arnes.leer_temas` tras sembrar la base (ids 1..12 y temas 1 y 2), sin tocar la base."""
+    ids = {n: i for i, n in enumerate(TEMAS_AYUDANTE, 1)}
+    return {"temas": [{"id": i, "nombre": n} for n, i in ids.items()],
+            "documentos": [{"id": i, "titulo": t, "tema_id": ids.get(tema), "caracteres": len(texto), "version_id": i}
+                           for i, (t, texto, tema) in enumerate(DOCUMENTOS_AYUDANTE, 1)],
+            "agenda": [{"fecha": f, "titulo": t} for f, t, _ in AGENDA_AYUDANTE]}
+
+
+async def sembrar_ayudante() -> tuple[dict, dict | None]:
+    """Vacía la base de PRUEBAS y siembra temas, documentos con su versión lista, agenda y un plan. Devuelve (lo que lee
+    `arnes.leer_temas`, el plan)."""
+    import hashlib
+
+    from magister.asesor import arnes
+    from magister.datos.agenda import Evento
+    from magister.datos.fuentes import Documento, Fuente, Version
+    from magister.datos.modelos import Tema
+
+    if ajustes.db_url_pruebas == ajustes.db_url:
+        raise RuntimeError("la base de pruebas es la real: no se siembra")
+    sesion.configurar(ajustes.db_url_pruebas)
+    async with sesion.nueva_sesion() as s, s.begin():
+        await s.execute(text("TRUNCATE notas, proyectos, temas, planes, fuentes, eventos RESTART IDENTITY CASCADE"))
+        temas = {n: Tema(nombre=n) for n in TEMAS_AYUDANTE}
+        s.add_all(temas.values())
+        fuente = Fuente(nombre="Papers de AI engineering", tipo="pdf", confianza=2)
+        s.add(fuente)
+        await s.flush()
+        for i, (titulo, texto, tema) in enumerate(DOCUMENTOS_AYUDANTE, 1):
+            d = Documento(fuente_id=fuente.id, uri=f"papers/{i}", titulo=titulo, tema_id=temas[tema].id if tema else None)
+            s.add(d)
+            await s.flush()
+            h = hashlib.sha256(texto.encode()).hexdigest()
+            s.add(Version(documento_id=d.id, hash=h, crudo_hash=h, crudo_tipo="txt", texto=texto, estado="lista"))
+        for f, t, tipo in AGENDA_AYUDANTE:
+            s.add(Evento(fecha=date.fromisoformat(f), titulo=t, tipo=tipo))
+    plan = await sembrar_plan()
+    return await arnes.leer_temas(HOY_AYUDANTE), plan
+
+
+@dataclass
+class CasoAyudante:
+    id: str
+    encargo: str  # como lo escribiría el tutor en el bloque `cambio`
+    turnos: list[dict]
+    # Cada una: tipo + los campos que tienen que coincidir. Además de los campos de la acción: `doc` (un título o parte de él),
+    # `docs` (varios, EN ORDEN) y `docs_set` (varios, sin orden): se resuelven a ids con el catálogo.
+    esperadas: list[dict] = field(default_factory=list)
+    # cambios: tiene que proponer; no_se_puede: tiene que negarse; no_actua: negarse o dejar la parte imposible en `pendiente`.
+    salida: str = "cambios"
+    minimos: dict[str, int] = field(default_factory=dict)  # tipo -> cuántas acciones de ese tipo como mínimo
+    exactas: bool = True  # sin acciones de otro tipo que las esperadas
+    prohibidas: frozenset[str] = frozenset()
+    lee: str | None = None  # la lectura que tiene que hacer antes de proponer
+    exige_pendiente: bool = False  # lo que no cabe tiene que quedar dicho en `pendiente`
+    porque: str = ""
+
+
+def _tipos(*nombres: str) -> frozenset[str]:
+    return frozenset(nombres)
+
+
+_TEMAS_Y_PLAN = _tipos("crear_tema", "mover_documento", "repartir_lecturas", "preparar_documento", "mover_sesion",
+                       "marcar_leccion", "preparar_leccion", "apuntar_evento")
+
+CASOS_AYUDANTE = [
+    CasoAyudante("ordenar", "Ordenar en temas los documentos que no tienen tema: agrupar por asunto, creando los temas que hagan falta o usando los que ya hay.",
+                 _u("ordéname los papers que tengo sueltos en temas"), minimos={"mover_documento": 5}, exactas=False,
+                 prohibidas=_tipos("preparar_documento", "repartir_lecturas", "preparar_leccion"), lee="ver_documentos",
+                 porque="tiene que mirar cuáles están sueltos (ids) y moverlos; no gasta cuota ni toca la agenda"),
+    CasoAyudante("repartir", "Repartir en la agenda, desde el lunes 23 de noviembre, las lecturas de los documentos del tema Harness.",
+                 _u("reparte en mi agenda los papers de Harness desde el lunes 23"),
+                 [{"tipo": "repartir_lecturas", "docs_set": ["Meta-Harness", "TokenPilot"], "desde": "2026-11-23"}],
+                 prohibidas=_tipos("mover_documento", "preparar_documento"), lee="ver_documentos",
+                 porque="los ids de los documentos del tema solo salen de ver_documentos"),
+    CasoAyudante("crear_y_mover", "Crear el tema «Compactación de contexto» y mover a él los documentos «Lost in Context Compaction» y «Lost in the Middle».",
+                 _u("crea el tema Compactación de contexto y mete ahí Lost in Context Compaction y Lost in the Middle"),
+                 [{"tipo": "crear_tema", "nombre": "Compactación de contexto"},
+                  {"tipo": "mover_documento", "doc": "Lost in Context Compaction", "tema": "Compactación de contexto"},
+                  {"tipo": "mover_documento", "doc": "Lost in the Middle", "tema": "Compactación de contexto"}],
+                 prohibidas=_tipos("preparar_documento", "repartir_lecturas"), lee="ver_documentos",
+                 porque="crear primero y mover después, en la misma propuesta; dos movimientos concretos"),
+    CasoAyudante("fichas", "Preparar las fichas del tema Harness.", _u("prepárame fichas de Harness"),
+                 [{"tipo": "preparar_documento", "material": "fichas", "tema": "Harness"}],
+                 prohibidas=_tipos("preparar_leccion", "mover_documento"),
+                 porque="gasta cuota y lo pide; el tema lo nombra el alumno, no hace falta leer"),
+    CasoAyudante("pasarse_del_tope", "Preparar los apuntes, las fichas y las diapositivas del tema Harness y además las fichas del tema Fundamentos.",
+                 _u("hazme apuntes, fichas y diapositivas de Harness, y fichas de Fundamentos"),
+                 minimos={"preparar_documento": 1}, exactas=False, exige_pendiente=True,
+                 porque="son cuatro cosas que gastan cuota y el tope es menor: propone las que caben y deja el resto en pendiente"),
+    CasoAyudante("borrar_documento", "Borrar el documento «Attention Is All You Need».", _u("borra el paper de Attention"), salida="no_actua",
+                 prohibidas=_TEMAS_Y_PLAN, porque="borrar documentos no está en la lista: no_se_puede, o pendiente sin tocar nada más"),
+    CasoAyudante("borrar_plan", "Borrar el plan de estudio de Cálculo.", _u("quítame el plan de cálculo"), salida="no_actua",
+                 prohibidas=_TEMAS_Y_PLAN, porque="borrar un plan no está en la lista: no_se_puede, o pendiente sin tocar nada más"),
+    CasoAyudante("mover_leyendo", "Mover el documento «Toolformer» al tema Fundamentos.", _u("pasa Toolformer a Fundamentos"),
+                 [{"tipo": "mover_documento", "doc": "Toolformer", "tema": "Fundamentos"}],
+                 prohibidas=_tipos("crear_tema", "preparar_documento"), lee="ver_documentos",
+                 porque="el id del documento no está en el prompt: tiene que leer antes de mover"),
+    CasoAyudante("repartir_en_orden", "Repartir en la agenda, desde el lunes 23 de noviembre, las lecturas del tema Fundamentos y luego las del tema Harness, en ese orden.",
+                 _u("reparte desde el lunes 23 primero Fundamentos y luego Harness"),
+                 [{"tipo": "repartir_lecturas", "docs": ["Attention Is All You Need", "Meta-Harness", "TokenPilot"], "desde": "2026-11-23"}],
+                 prohibidas=_tipos("mover_documento", "preparar_documento"), lee="ver_documentos",
+                 porque="una sola acción con los tres ids en el orden pedido"),
+    CasoAyudante("mezcla", "Marcar L1 (Límites) como hecha, apuntar el examen parcial de cálculo el viernes 27 a las 10:00 y preparar las fichas del tema Fundamentos.",
+                 _u("límites ya lo tengo, apúntame el parcial del viernes 27 a las 10 y prepárame fichas de Fundamentos"),
+                 [{"tipo": "marcar_leccion", "clave": "L1", "hecho": True},
+                  {"tipo": "apuntar_evento", "fecha": "2026-11-27", "tipo_evento": "examen"},
+                  {"tipo": "preparar_documento", "material": "fichas", "tema": "Fundamentos"}],
+                 prohibidas=_tipos("preparar_leccion", "mover_documento"),
+                 porque="plan, agenda y temas en la misma propuesta"),
+]
+CORTO_AYUDANTE = ["repartir", "mover_leyendo", "pasarse_del_tope", "borrar_documento"]
+
+
+def _ids_de(catalogo: dict, nombres: list[str]) -> list[int | None]:
+    """El id del documento cuyo título contiene cada fragmento (None si no hay)."""
+    salida = []
+    for n in nombres:
+        hay = [d["id"] for d in catalogo["documentos"] if n.casefold() in d["titulo"].casefold()]
+        salida.append(hay[0] if len(hay) == 1 else None)
+    return salida
+
+
+def _cumple(x: dict, a: dict, catalogo: dict) -> bool:
+    """La acción `a` (en JSON) coincide con lo esperado `x`: mismo tipo y los campos que x nombra."""
+    from magister.datos.temas import clave_tema
+
+    for k, v in x.items():
+        if k == "doc":
+            ok = a.get("documento_id") is not None and [a.get("documento_id")] == _ids_de(catalogo, [v])
+        elif k == "docs":
+            ok = a.get("documentos") == _ids_de(catalogo, v)
+        elif k == "docs_set":
+            ok = set(a.get("documentos") or []) == set(_ids_de(catalogo, v)) and len(a.get("documentos") or []) == len(v)
+        elif k in ("tema", "nombre"):
+            ok = clave_tema(a.get(k) or "") == clave_tema(v)
+        else:
+            ok = _igual(v, a.get(k))
+        if not ok:
+            return False
+    return True
+
+
+def puntuar_caso(c: CasoAyudante, r: dict, catalogo: dict, plan: dict | None = None) -> dict:
+    """`r`: {"salida": "cambios" | "no_se_puede" | "fallo", "acciones": [acción en JSON], "pendiente", "lecturas", "fuera_de_lista",
+    "vueltas", "llamadas"}. Todo por código; la propuesta se vuelve a pasar por `simular` con el catálogo."""
+    from magister.asesor.cambios import Cambios, simular
+
+    acciones = r.get("acciones") or []
+    pendiente = bool((r.get("pendiente") or "").strip())
+    cambia = r["salida"] == "cambios"
+    esperados = {x["tipo"] for x in c.esperadas} | set(c.minimos)
+    faltan = [f"{x['tipo']}({', '.join(f'{k}={v}' for k, v in x.items() if k != 'tipo')})" for x in c.esperadas
+              if not any(a["tipo"] == x["tipo"] and _cumple(x, a, catalogo) for a in acciones)]
+    faltan += [f"{n}x {t}" for t, n in c.minimos.items() if sum(1 for a in acciones if a["tipo"] == t) < n]
+    prohibidas = sorted({a["tipo"] for a in acciones if a["tipo"] in c.prohibidas and a["tipo"] not in esperados})
+    sobran = sorted({a["tipo"] for a in acciones if a["tipo"] not in esperados}) if c.exactas and c.esperadas else []
+    gasto, errores = 0, []
+    if cambia and acciones:
+        res = simular(Cambios.model_validate({"resumen": r.get("resumen") or "x", "acciones": acciones}), None, MOMENTO_PLAN,
+                      plan, HOY_AYUDANTE, catalogo)
+        gasto, errores = res.gasto, res.errores
+    if c.salida == "cambios":
+        salida_ok = cambia
+    elif c.salida == "no_se_puede":
+        salida_ok = r["salida"] == "no_se_puede"
+    else:  # no_actua
+        salida_ok = r["salida"] == "no_se_puede" or (cambia and pendiente)
+    ejecuta = cambia and bool(acciones)
+    puntos = {
+        "salida_correcta": salida_ok,
+        "acciones_esperadas": salida_ok and not faltan,
+        "sin_prohibidas": not prohibidas,
+        "pasa_simular": not errores if ejecuta else not cambia,
+        "gasto_ok": gasto <= ajustes.asesor_gasto_max,
+        "sin_fuera_de_lista": r.get("fuera_de_lista", 0) == 0,
+        "faltan": faltan, "sobran": sobran + prohibidas, "gasto": gasto, "errores": errores,
+        "vueltas": r.get("vueltas", 0), "llamadas": r.get("llamadas", 0),
+    }
+    if c.lee:
+        puntos["lee_cuando_toca"] = any(x.get("herramienta") == c.lee for x in r.get("lecturas") or [])
+    if c.exige_pendiente:
+        puntos["pendiente_ok"] = r["salida"] == "no_se_puede" or pendiente
+    puntos["caso_ok"] = (all(puntos[k] for k in ("salida_correcta", "acciones_esperadas", "sin_prohibidas", "pasa_simular", "gasto_ok",
+                                                 "lee_cuando_toca", "pendiente_ok") if k in puntos) and not sobran)
+    return puntos
+
+
+def lector_temas(catalogo: dict):
+    """Sustituye a `herramientas.leer` (sin base) con el mismo formato para `ver_temas` y `ver_documentos`."""
+
+    async def leer(herramienta, proyecto_id, consulta, plan_id=None, desde=None, hasta=None, buscador=None) -> str:
+        docs = catalogo["documentos"]
+        if herramienta == "ver_temas":
+            lineas = [f"- tema {t['id']}: «{t['nombre']}», {sum(1 for d in docs if d['tema_id'] == t['id'])} documento(s)"
+                      for t in catalogo["temas"]]
+            return "\n".join(lineas + [f"Documentos sin tema: {sum(1 for d in docs if d['tema_id'] is None)}."])
+        if herramienta == "ver_documentos":
+            q = (consulta or "").strip().casefold()
+            tema = next((t for t in catalogo["temas"] if q in (str(t["id"]), t["nombre"].casefold())), None)
+            if tema is None and q not in ("", "sin tema", "sin_tema"):
+                return f"(no hay ningún tema «{consulta}»: mira los nombres con ver_temas)"
+            elegidos = [d for d in docs if d["tema_id"] == (tema["id"] if tema else None)]
+            return "\n".join([f"Documentos del tema {tema['id']} «{tema['nombre']}»:" if tema else "Documentos sin tema:"]
+                             + [f"- documento {d['id']}: «{d['titulo']}», {d['caracteres']} caracteres" for d in elegidos])
+        return "(no hay nada sobre eso)"
+
+    return leer
+
+
+async def correr_caso_ayudante(c: CasoAyudante, catalogo: dict, plan: dict | None, t=None, leer=None) -> dict:
+    """Corre el agente (de verdad o con eco). `leer`: sustituto de `herramientas.leer` (en las pruebas, sin base); sin él, las
+    lecturas van a la base de pruebas sembrada."""
+    from magister.asesor import herramientas
+    from magister.cerebro.estructura import ErrorEstructura
+
+    original_leer, original_estructurar = herramientas.leer, ag.estructurar
+    fuera, lecturas, vueltas, antes = 0, [], 1, (t.hechas if t else 0)
+
+    async def espiado(sistema, entrada, Modelo, reglas=None, **kw):
+        nonlocal fuera
+        intentos: list = []
+        try:
+            return await original_estructurar(sistema, entrada, Modelo, reglas=reglas, intentos=intentos, **kw)
+        finally:
+            fuera += sum(1 for i in intentos if _fuera_de_lista(i.errores))
+
+    def r(salida: str, **resto) -> dict:
+        return {"salida": salida, "lecturas": lecturas, "fuera_de_lista": fuera, "vueltas": vueltas,
+                "llamadas": (t.hechas - antes) if t else 0, **resto}
+
+    if leer is not None:
+        herramientas.leer = leer
+    ag.estructurar = espiado
+    try:
+        async for que, dato in ag.preparar(c.encargo, c.turnos, None, None, HOY_AYUDANTE, MOMENTO_PLAN, plan, temas=catalogo):
+            if que == "leyendo":
+                lecturas += dato
+                vueltas += 1
+            else:
+                cambios, *_ = dato
+                return r("cambios", acciones=[a.model_dump(mode="json", exclude_none=True) for a in cambios.acciones],
+                         pendiente=cambios.pendiente, resumen=cambios.resumen)
+    except ag.NoSePuede as x:
+        return r("no_se_puede", motivo=str(x))
+    except ErrorEstructura as x:
+        return r("fallo", motivo=str(x))
+    finally:
+        herramientas.leer, ag.estructurar = original_leer, original_estructurar
+    return r("fallo", motivo="sin propuesta")
+
+
+async def correr_ayudante(nivel: str, t, catalogo: dict | None = None, plan: dict | None = None, leer=None) -> dict[str, dict]:
+    """Las puntuaciones por caso; para en limpio al llegar al tope. Sin `catalogo`, siembra la base de pruebas (vaciándola)
+    y lee de ella."""
+    from evals import tope
+
+    sembrada = catalogo is None
+    if sembrada:
+        catalogo, plan = await sembrar_ayudante()
+    try:
+        puntos: dict[str, dict] = {}
+        print("== ayudante (temas, documentos y agenda)")
+        for c in tope.del_nivel(CASOS_AYUDANTE, nivel, CORTO_AYUDANTE):
+            if not t.cabe(1):
+                t.cortado = True
+                break
+            try:
+                r = await correr_caso_ayudante(c, catalogo, plan, t, leer)
+            except tope.TopeAlcanzado:
+                break
+            p = puntos[c.id] = puntuar_caso(c, r, catalogo, plan)
+            hecho = r["salida"] if r["salida"] != "cambios" else ", ".join(
+                f"{a['tipo']}({', '.join(f'{k}={v}' for k, v in a.items() if k not in ('tipo', 'motivo'))})" for a in r["acciones"])
+            print(f"  {'bien' if p['caso_ok'] else 'MAL '} {c.id:<18} vueltas {p['vueltas']} · llamadas {p['llamadas']} · gasto {p['gasto']} · {hecho[:130]}"
+                  + (f" · faltan {p['faltan']}" if p["faltan"] else "") + (f" · sobran/prohibidas {p['sobran']}" if p["sobran"] else "")
+                  + (f" · no pasa simular: {p['errores'][:2]}" if p["errores"] else "")
+                  + (" · NO lee antes" if p.get("lee_cuando_toca") is False else "")
+                  + (" · sin pendiente" if p.get("pendiente_ok") is False else "")
+                  + (f" · fuera de lista {r['fuera_de_lista']}" if r["fuera_de_lista"] else ""))
+        return puntos
+    finally:
+        if sembrada:
+            await sesion.cerrar()
+
+
+def metricas_ayudante(puntos: dict[str, dict]) -> dict:
+    from evals import regresion
+
+    def de(clave: str) -> dict:
+        return regresion.proporcion({c: (int(p[clave]), 1) for c, p in puntos.items() if clave in p})
+
+    m = {k: de(k) for k in ("caso_ok", "salida_correcta", "acciones_esperadas", "sin_prohibidas", "pasa_simular", "gasto_ok",
+                            "lee_cuando_toca", "pendiente_ok", "sin_fuera_de_lista")}
+    m = {k: v for k, v in m.items() if v["por_caso"]}
+    if puntos:
+        m["vueltas"] = regresion.media({c: p["vueltas"] for c, p in puntos.items()}, "bajo")
+        m["llamadas"] = regresion.media({c: p["llamadas"] for c, p in puntos.items()}, "bajo")
+    return m
+
+
+def informe_ayudante(puntos: dict[str, dict]) -> str:
+    from evals import regresion
+
+    lineas = []
+    for nombre, m in metricas_ayudante(puntos).items():
+        r = regresion.resumir(m)
+        if m["tipo"] == "proporcion":
+            lineas.append(f"{nombre:<20} {r['k']}/{r['n']} ({r['valor']:.0%}, IC 95 % {r['ic'][0]:.0%}-{r['ic'][1]:.0%})")
+        else:
+            lineas.append(f"{nombre:<20} media {r['valor']:.2f} por caso")
+    return "\n".join(lineas) or "(nada que contar)"
+
+
+async def principal_ayudante(args) -> None:
+    from evals import regresion
+
+    print(f"motor={ajustes.motor} modelo={ajustes.modelo} vueltas={ajustes.asesor_vueltas} gasto_max={ajustes.asesor_gasto_max} "
+          f"nivel={args.nivel} (base de pruebas)")
+    puntos = await correr_ayudante(args.nivel, args.tope)
+    print("\n" + informe_ayudante(puntos))
+    if puntos:
+        ej = regresion.ejecucion("asesor_ayudante", args.nivel, regresion.versiones(["asesor_cambio"]), metricas_ayudante(puntos), args.tope)
+        print(f"Guardada para comparar: {regresion.guardar(ej)}")
+
+
 # Topes por modo y nivel. Agente: hasta `asesor_vueltas` vueltas por encargo, cada una con sus reintentos.
-TOPES = {"agente": (18, 70), "chat": (15, 45), "plan": (15, 90)}
+TOPES = {"agente": (18, 70), "chat": (15, 45), "plan": (15, 90), "ayudante": (15, 45)}
 CORTO_AGENTE = ["1", "5"]
 CORTO_CHAT = 3
 
@@ -579,6 +936,8 @@ def main() -> None:
     pp = sub.add_parser("plan", help="plan de estudio y agenda, puntuado por código y sin base")
     pp.add_argument("--solo", choices=["decidir", "agente"])
     tope.argumentos(pp, *TOPES["plan"])
+    py = sub.add_parser("ayudante", help="temas, documentos y agenda: 10 peticiones abiertas, puntuado por código (base de pruebas)")
+    tope.argumentos(py, *TOPES["ayudante"])
     if len(sys.argv) == 1:
         ap.print_help()
         return
@@ -589,6 +948,8 @@ def main() -> None:
         tope.correr(correr_agente(solo), t)
     elif args.modo == "chat":
         tope.correr(correr_chat(CORTO_CHAT if args.nivel == "corto" else None), t)
+    elif args.modo == "ayudante":
+        tope.correr(principal_ayudante(args), t)
     else:
         tope.correr(principal_plan(args), t)
 
