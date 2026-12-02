@@ -109,6 +109,23 @@ def test_un_apartado_enorme_se_parte_y_un_texto_vacio_no_da_ideas() -> None:
     assert cortar_en_ideas("   \n\n", "x") == [] and cortar_en_ideas("", "x") == []
 
 
+def test_el_cierre_de_almohadillas_se_quita_pero_no_la_del_titulo() -> None:
+    cuerpo = "Un párrafo con suficiente texto para que el apartado no se junte con el siguiente. " * 3
+    texto = f"## Instalar ##\n{cuerpo}\n\n## Programar en C#\n{cuerpo}\n\n## Solo # \n{cuerpo}\n"
+    assert [i.titulo for i in cortar_en_ideas(texto, "Guía")] == ["Instalar", "Programar en C#", "Solo"]
+
+
+def test_un_encabezado_con_miles_de_blancos_no_cuelga_el_corte() -> None:
+    import time
+
+    # Con la expresión de antes, 1.000 espacios y tabuladores tardaban unos 40 s (vuelta atrás cúbica).
+    texto = "# a" + " \t" * 20_000 + "x\n\n" + "Texto del apartado. " * 20
+    antes = time.perf_counter()
+    ideas = cortar_en_ideas(texto, "Tabla")
+    assert time.perf_counter() - antes < 1
+    assert ideas[0].titulo.startswith("a") and len(ideas[0].titulo) <= 200  # el título se recorta a 200
+
+
 # --- El endpoint -----------------------------------------------------------------------------------------------------------
 
 

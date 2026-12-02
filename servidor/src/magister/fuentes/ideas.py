@@ -8,7 +8,9 @@ idea): nunca se reescribe. Sin encabezados, se corta por párrafos en trozos de 
 import re
 from dataclasses import dataclass
 
-ENCABEZADO = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
+# Sin nada opcional detrás del título: la versión con `(.+?)[ \t]*#*[ \t]*$` volvía atrás de forma cúbica con una línea
+# llena de blancos (unos 40 s con 1.000). El cierre de almohadillas lo quita `_titulo`, en Python.
+ENCABEZADO = re.compile(r"^(#{1,6})[ \t]+([^\n]+)$", re.M)
 # Un apartado con menos texto que esto (un encabezado seguido de otro encabezado) se junta con el que viene detrás.
 MINIMO_APARTADO = 120
 # Un apartado más largo que esto (en veces la página) se parte por párrafos.
@@ -29,6 +31,16 @@ def _fuera_de_codigo(texto: str) -> list[re.Match]:
     cercas = [m.start() for m in re.finditer(r"^```|^~~~", texto, re.M)]
     cerrados = [(a, b) for a, b in zip(cercas[0::2], cercas[1::2] + [len(texto)], strict=False)]
     return [m for m in ENCABEZADO.finditer(texto) if not any(a <= m.start() < b for a, b in cerrados)]
+
+
+def _titulo(m: re.Match) -> str:
+    """El título de un encabezado sin el cierre opcional de almohadillas, que en Markdown va separado por un blanco
+    («## Instalar ##»); el «#» de «C#» es parte del título."""
+    t = m.group(2).strip()
+    sin_cierre = t.rstrip("#")
+    if sin_cierre != t and (not sin_cierre or sin_cierre[-1] in " \t"):
+        t = sin_cierre.strip()
+    return t
 
 
 def _sin_encabezado(trozo: str) -> str:
@@ -75,7 +87,7 @@ def _apartados(texto: str) -> list[tuple[int, int, str | None]]:
         salida.append((0, marcas[0].start(), None))
     for i, m in enumerate(marcas):
         fin = marcas[i + 1].start() if i + 1 < len(marcas) else len(texto)
-        salida.append((m.start(), fin, m.group(2).strip()))
+        salida.append((m.start(), fin, _titulo(m)))
     return salida
 
 
