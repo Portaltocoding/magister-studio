@@ -3,6 +3,8 @@
 import { DICCIONARIOS, t } from './i18n/i18n.ts'
 import { textoValidacion } from './componentes/errores.ts'
 import { esErrorDeCuenta, EVENTO_CUENTA_CAIDA, type EstadoBienvenida } from './componentes/bienvenida.ts'
+import type { BorradorProyecto, DocumentoChat } from './componentes/documentosChat.ts'
+import type { DocumentoFoco, FocoDelChat } from './componentes/focoDocumento.ts'
 
 // Una petición no ha llegado al servidor: la cabecera (BarraSesion) lo comprueba ya, sin esperar a su minuto.
 export const EVENTO_SIN_RESPUESTA = 'magister-sin-respuesta'
@@ -29,8 +31,15 @@ export interface Mensaje {
   traza_id?: string | null
   voto?: boolean | null
   cuenta?: boolean
-  // Las respuestas rápidas del diagnóstico que acompañaban a este mensaje del tutor.
-  respuestas_rapidas?: { campo: string; opciones: { valor: string; etiqueta: string }[] } | null
+  // Lo que acompañaba a este mensaje del tutor: las respuestas rápidas (diagnóstico, «¿qué documento?») o el borrador de
+  // un proyecto con su botón «Crear este proyecto».
+  respuestas_rapidas?: {
+    campo?: string
+    opciones?: { valor: string; etiqueta: string }[]
+    proyecto?: BorradorProyecto
+    // «Estudiémoslo en modo foco»: los documentos que se pueden abrir (ADR-0024).
+    foco?: FocoDelChat
+  } | null
 }
 
 export interface Conversacion {
@@ -78,6 +87,12 @@ export type EventoTutor =
   // `explicado`: no es un fallo, el asesor dice por qué eso no lo puede hacer (y dónde se hace).
   | { tipo: 'cambio_fallido'; detalle: string; explicado?: boolean }
   | { tipo: 'opciones'; campo: string; opciones: { valor: string; etiqueta: string }[] }
+  // El chat ofrece abrir lo adjuntado en el modo foco, sin plan (ADR-0024).
+  | { tipo: 'foco_documento'; documentos: DocumentoFoco[] }
+  // Has pedido un documento («dame el PDF»): se prepara en segundo plano y su burbuja enseña el progreso y los botones.
+  | { tipo: 'documento'; documento: DocumentoChat }
+  // Has pedido un proyecto paso a paso: el borrador (nombre e idea); lo creas tú con el botón.
+  | ({ tipo: 'proyecto_borrador' } & BorradorProyecto)
   | { tipo: 'acciones'; acciones: { tipo: 'ir' | 'buscar'; etiqueta: string; ruta?: string; consulta?: string }[] }
 
 export interface ConceptoPlan {
@@ -653,6 +668,17 @@ export const guardarNota = (d: { texto: string; mensaje_id?: number | null; comp
 export const comentarNota = (id: number, comentario: string | null) =>
   pedir<Nota>(`/api/notas/${id}`, enviarJson({ comentario }, 'PATCH'))
 export const borrarNota = (id: number) => pedir<void>(`/api/notas/${id}`, { method: 'DELETE' })
+
+// Los documentos que el chat prepara a petición (PDF de apuntes, fichas, diapositivas). Los ficheros se descargan por
+// `urlFichero` (componentes/documentosChat.ts); aquí, su estado y su lista.
+export const EVENTO_DOCUMENTOS = 'magister-documentos'
+export const verDocumentoChat = (id: number) => pedir<DocumentoChat>(`/api/documentos/${id}`)
+export const documentosDeConversacion = (cid: number) => pedir<DocumentoChat[]>(`/api/conversaciones/${cid}/documentos`)
+export const listarDocumentosChat = () => pedir<DocumentoChat[]>('/api/documentos')
+export const borrarDocumentoChat = (id: number) => pedir<void>(`/api/documentos/${id}`, { method: 'DELETE' })
+// El botón «Crear este proyecto»: el mismo `POST /api/proyectos` de la pantalla de Proyectos.
+export const crearProyectoDeBorrador = (cuerpo: { nombre: string; idea: string; investigar: boolean }) =>
+  pedir<{ id: number }>('/api/proyectos', enviarJson(cuerpo))
 
 // Tus datos (Ajustes): descargarlos todos en un ZIP y las copias de seguridad de la base.
 export interface CopiaBase {

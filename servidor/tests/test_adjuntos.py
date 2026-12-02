@@ -6,6 +6,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from magister.cerebro.contratos import BuscadorFalso
+from magister.config import ajustes
 from magister.flujo import adjuntos as adj
 from magister.flujo import comun
 from magister.flujo.grafo import construir_grafo
@@ -57,7 +58,9 @@ def prompts(monkeypatch) -> list[str]:
 # --- Los adjuntos llegan al contexto del prompt ----------------------------------------------------------------------
 
 
-async def test_los_adjuntos_llegan_al_prompt_con_titulos_y_apartados(prompts) -> None:
+async def test_los_adjuntos_llegan_al_prompt_con_titulos_y_apartados(prompts, monkeypatch) -> None:
+    # Aquí los documentos se tratan como largos (los cortos entran enteros: tests/test_documentos_chat.py).
+    monkeypatch.setattr(ajustes, "adjunto_completo_max", 0)
     b = buscador_con_adjuntos()
     await correr(construir_grafo(InMemorySaver(), b), entrada("explícame los permisos IAM", [11, 12]))
     sistema = prompts[0]
@@ -82,7 +85,8 @@ async def test_sin_adjuntos_nada_cambia(prompts) -> None:
 # --- «Esto» son los documentos ---------------------------------------------------------------------------------------
 
 
-async def test_un_mensaje_que_señala_trae_los_primeros_fragmentos_de_cada_documento(prompts) -> None:
+async def test_un_mensaje_que_señala_trae_los_primeros_fragmentos_de_cada_documento(prompts, monkeypatch) -> None:
+    monkeypatch.setattr(ajustes, "adjunto_completo_max", 0)  # como un documento largo
     b = buscador_con_adjuntos()
     await correr(construir_grafo(InMemorySaver(), b), entrada("¿de qué va esto?", [11, 12]))
     assert ("primeros", [11, 12]) in b.pedidos

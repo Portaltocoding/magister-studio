@@ -14,6 +14,7 @@ import './asesor.css'
 import './animo.css'
 import './riso.css'
 import './bienvenida.css'
+import './documentos.css'
 import { aplicarTema } from './componentes/tema.ts'
 import { aplicarTamano } from './componentes/escala.ts'
 

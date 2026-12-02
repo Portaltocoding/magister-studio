@@ -20,15 +20,15 @@ from magister.datos.sesion import nueva_sesion
 
 TABLAS = ["temas", "conversaciones", "mensajes", "mensajes_citas", "planes", "lecciones", "conceptos", "dependencias", "sesiones",
           "materiales", "bloques_material", "preguntas", "preguntas_concepto", "intentos", "servidas", "etiquetas",
-          "llamadas", "puntuaciones", "candidatos_banco", "eventos", "notas", "examenes", "proyectos",
+          "llamadas", "puntuaciones", "candidatos_banco", "eventos", "notas", "documentos_chat", "examenes", "proyectos",
           "proyecto_decisiones", "asesor_cambios", "propuestas", "tareas_research", "lecciones_apoyo",
-          "lecciones_fragmentos", "banco_tono"]
+          "lecciones_fragmentos", "banco_tono", "preguntas_documento"]
 # Las tablas que no son tuyas: de la instalación (el canario está en `instalacion`), la cola, cachés y avisos.
 # Toda tabla está en TABLAS, en FUENTES o aquí (lo comprueba un test): así una nueva no se queda fuera sin decidirlo.
 NO_SON_DEL_USUARIO = ["alembic_version", "instalacion", "configuraciones", "prompts_activos", "prompts_versiones",
                       "trabajadores", "trabajos", "cache_respuestas", "alertas"]
 # Lo que borra `borrar-todo` (las fuentes, solo con --fuentes). El orden respeta las claves foráneas.
-BORRAR = ["asesor_cambios", "proyecto_decisiones", "proyectos", "notas", "examenes", "candidatos_banco", "puntuaciones", "llamadas", "servidas", "intentos", "etiquetas", "banco_tono", "preguntas_concepto",
+BORRAR = ["asesor_cambios", "proyecto_decisiones", "proyectos", "notas", "documentos_chat", "preguntas_documento", "examenes", "candidatos_banco", "puntuaciones", "llamadas", "servidas", "intentos", "etiquetas", "banco_tono", "preguntas_concepto",
           "preguntas", "bloques_material", "materiales", "trabajos", "propuestas", "tareas_research", "lecciones_apoyo",
           "lecciones_fragmentos", "sesiones", "dependencias", "conceptos", "lecciones", "planes", "mensajes_citas", "mensajes",
           "conversaciones", "temas", "cache_respuestas", "alertas", "eventos"]
@@ -44,6 +44,8 @@ Un fichero JSON por tabla, con todas sus filas. Lo principal:
 - servidas.json: lo que el tutor apostaba (p_predicha) antes de cada pregunta.
 - llamadas.json y puntuaciones.json: el registro de llamadas al modelo (tokens, tiempos) y sus métricas.
 - notas.json y examenes.json: Mis notas y tus exámenes y evaluaciones.
+- documentos_chat.json: los PDF, fichas y diapositivas que el chat preparó (los ficheros están en salidas/chat).
+- preguntas_documento.json: las preguntas del modo foco sobre tus documentos.
 - proyectos.json, proyecto_decisiones.json y asesor_cambios.json: tus proyectos, su diario y los cambios del asesor.
 - propuestas.json y tareas_research.json: las fuentes que se te propusieron y las búsquedas que las trajeron.
 Las fuentes (documentos y fragmentos) no se exportan aquí: los originales están en servidor/crudo.

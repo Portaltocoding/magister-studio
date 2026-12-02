@@ -161,6 +161,29 @@ export interface GuionGrafico {
   tramos: Tramo[]
   // «cartesiano»: una rejilla suave de fondo en todas las escenas, al estilo de 3Blue1Brown (matemáticas, topografía).
   fondo?: 'liso' | 'cartesiano'
+  // El idioma de la narración (los vídeos del chat lo traen). Sin él, se deduce del texto: ver `idiomaDelGuion`.
+  idioma?: 'es' | 'en'
+}
+
+// Palabras muy frecuentes de cada idioma: bastan para saber en qué está escrita una narración.
+const COMUNES: Record<'es' | 'en', Set<string>> = {
+  es: new Set('el la los las de del que y en un una es por con para no se lo como más pero su al ya hay está son esto'.split(' ')),
+  en: new Set('the of and to in is that it for on with as are this be by not or but from at was you we can'.split(' ')),
+}
+
+// El idioma en que suena el vídeo: el que dice el guion o, si no lo dice, el que más palabras comunes tiene en la
+// narración. Así un guion en español suena en español aunque la app esté en inglés (y al revés).
+export function idiomaDelGuion(g: Pick<GuionGrafico, 'idioma' | 'tramos'>, porDefecto: 'es' | 'en'): 'es' | 'en' {
+  if (g.idioma === 'es' || g.idioma === 'en') return g.idioma
+  const cuenta = { es: 0, en: 0 }
+  for (const t of g.tramos) {
+    for (const p of t.narracion.toLowerCase().split(/[^a-záéíóúüñ]+/)) {
+      if (COMUNES.es.has(p)) cuenta.es++
+      if (COMUNES.en.has(p)) cuenta.en++
+    }
+  }
+  if (cuenta.es === cuenta.en) return porDefecto
+  return cuenta.es > cuenta.en ? 'es' : 'en'
 }
 
 export const FPS = 30

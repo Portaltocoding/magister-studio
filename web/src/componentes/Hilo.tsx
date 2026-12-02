@@ -19,6 +19,11 @@ import Acciones, { type AccionArnes } from './Acciones.tsx'
 import { ACEPTA, type Adjunto } from './usarAdjuntos.ts'
 import { BotonGuardar, GuardarMarcado, usarGuardadas } from './GuardarNota.tsx'
 import { demasiadoLargo, largoMensaje, LIMITE_MENSAJE } from './turnos.ts'
+import DocumentoChatTarjeta from './DocumentoChat.tsx'
+import BorradorProyectoTarjeta from './BorradorProyecto.tsx'
+import FocoDocumentoBotones from './FocoDocumentoBotones.tsx'
+import type { DocumentoFoco } from './focoDocumento.ts'
+import type { BorradorProyecto, DocumentoChat } from './documentosChat.ts'
 import { t } from '../i18n/i18n.ts'
 import { usarIdioma } from '../i18n/usarIdioma.ts'
 
@@ -37,6 +42,11 @@ export interface Burbuja {
   notaGuardada?: boolean
   // Marcado «esto no cuenta para el tutor».
   noCuenta?: boolean
+  // Los documentos que el chat preparó a petición en esta respuesta, y el borrador de proyecto con su botón.
+  documentos?: DocumentoChat[]
+  proyecto?: BorradorProyecto
+  // «Abrir en modo foco» (ADR-0024): los documentos adjuntos que se pueden estudiar sin plan.
+  foco?: DocumentoFoco[]
 }
 
 interface Props {
@@ -338,6 +348,9 @@ export default function Hilo({
             )}
             {b.estado === 'interrumpido' && <small className="nota">{t('hilo.interrumpido')}</small>}
             {b.acciones && b.acciones.length > 0 && b.estado === 'completo' && <Acciones acciones={b.acciones} />}
+            {b.rol === 'tutor' && b.documentos?.map((d) => <DocumentoChatTarjeta key={d.id} inicial={d} alReintentar={escribiendo ? undefined : alEnviar} />)}
+            {b.rol === 'tutor' && b.proyecto && <BorradorProyectoTarjeta borrador={b.proyecto} mensajeId={mid} />}
+            {b.rol === 'tutor' && b.foco && b.foco.length > 0 && <FocoDocumentoBotones documentos={b.foco} />}
             {guardable && b.rol === 'tutor' && b.estado === 'completo' && mid != null && b.contenido.trim() && (
               <BotonGuardar mensajeId={mid} texto={b.contenido} guardada={guardadas.has(mid)} />
             )}

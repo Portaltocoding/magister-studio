@@ -117,6 +117,12 @@ async def flujo_tutor(
                     datos = {k: v for k, v in ev.items() if k != "tipo"}
                     if tipo == "opciones":
                         extra["opciones"] = datos  # las respuestas rápidas se guardan con el mensaje (al recargar)
+                    elif tipo == "proyecto_borrador":
+                        extra["proyecto"] = datos  # el borrador del proyecto también: el botón vuelve al recargar
+                    elif tipo == "foco_documento":
+                        extra["foco"] = datos  # los botones «Abrir en modo foco» también vuelven al recargar (ADR-0024)
+                    elif tipo == "documento":
+                        extra["documento_id"] = (datos.get("documento") or {}).get("id")  # su fila se enlaza con el mensaje que la lleva
                     yield ServerSentEvent(data=datos, event=str(tipo))
             resto = filtro.final()
             if resto:

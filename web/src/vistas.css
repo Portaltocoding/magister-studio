@@ -281,11 +281,11 @@ body.en-foco { overflow: hidden; }
 .foco-pregunta p { margin: 0; }
 .foco-pregunta code { background: #3a3520; color: #f3e6b0; padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
 
-/* ===== Atenuar: el párrafo activo a plena luz y lo demás, un poco apagado (sin moverse ni crecer) ===== */
-.foco.atenuar .foco-papel [data-u] { opacity: 0.6; transition: opacity var(--foco-medio) var(--foco-curva); }
-.foco.atenuar .foco-papel [data-u].activo { opacity: 1; }
+/* ===== Atenuar: el párrafo activo a plena luz y lo demás, un poco apagado y desenfocado un pelín (sin moverse ni crecer) ===== */
+.foco.atenuar .foco-papel [data-u] { opacity: 0.6; filter: blur(0.7px); }
+.foco.atenuar .foco-papel [data-u].activo { opacity: 1; filter: none; }
 /* El párrafo activo crece un pelín, despacio (los bloques anchos no: se saldrían del papel). */
-.foco .foco-papel [data-u] { transform-origin: left center; transition: transform var(--foco-lento) var(--foco-curva), opacity var(--foco-medio) var(--foco-curva); }
+.foco .foco-papel [data-u] { transform-origin: left center; transition: transform var(--foco-lento) var(--foco-curva), opacity var(--foco-medio) var(--foco-curva), filter var(--foco-medio) var(--foco-curva); }
 .foco .foco-papel [data-u].activo:not(pre):not(table):not(.katex-display) { transform: scale(1.02); }
 @media (prefers-reduced-motion: reduce) { .foco .foco-papel [data-u] { transition: none; } .foco .foco-papel [data-u].activo { transform: none !important; } }
 /* El párrafo activo recibe el foco del teclado, pero lo señala la marca del margen, no un recuadro. */

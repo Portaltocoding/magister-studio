@@ -27,16 +27,19 @@ const nuevoId = () => Math.random().toString(36).slice(2, 9)
 const ANCHO = 720
 const ALTO = 540
 
-export function usarMapa(mid: number) {
+// `mid` null: un documento sin apuntes de Magister (ADR-0024) no tiene mapa; no se pide ni se guarda nada.
+export function usarMapa(mid: number | null) {
   const [mapa, setMapa] = useState<Mapa | null>(null)
   const [generando, setGenerando] = useState(false)
   const [errorMapa, setErrorMapa] = useState('')
   const espera = useRef(0)
   useEffect(() => {
+    if (mid == null) return
     pedir<Mapa>(`/api/estudio/${mid}/mapa`).then(setMapa).catch(() => setMapa({ nodos: [], flechas: [] }))
   }, [mid])
   // El modelo lee la lección entera, elige los conceptos clave y los une. Sustituye el mapa que hubiera.
   const generar = async () => {
+    if (mid == null) return
     window.clearTimeout(espera.current)
     setGenerando(true)
     setErrorMapa('')
@@ -49,6 +52,7 @@ export function usarMapa(mid: number) {
     }
   }
   const cambiar = (m: Mapa) => {
+    if (mid == null) return
     setMapa(m)
     window.clearTimeout(espera.current)
     espera.current = window.setTimeout(() => pedir(`/api/estudio/${mid}/mapa`, enviarJson(m, 'PUT')).catch(() => undefined), 500)
@@ -56,7 +60,7 @@ export function usarMapa(mid: number) {
   // Añade palabras (desde el texto o la mascota) en un hueco libre.
   const anadir = (textos: string[]) => {
     setMapa((m) => {
-      if (!m) return m
+      if (!m || mid == null) return m
       const nuevos = textos
         .map((t) => t.trim().slice(0, 60))
         .filter((t) => t && !m.nodos.some((n) => n.texto.toLowerCase() === t.toLowerCase()))

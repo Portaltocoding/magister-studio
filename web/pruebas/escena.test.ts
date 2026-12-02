@@ -1,7 +1,7 @@
 // El vídeo: frases, pausas para respirar y duración de cada tramo según la velocidad de voz.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SOLAPE, duracionTramo, frases, lineaDeTiempo, respiros, tramoEn, verTramo, type GuionGrafico } from '../src/escena/tipos.ts'
+import { SOLAPE, duracionTramo, frases, idiomaDelGuion, lineaDeTiempo, respiros, tramoEn, verTramo, type GuionGrafico } from '../src/escena/tipos.ts'
 
 test('las pausas cortan en comas, pero no en la coma decimal', () => {
   assert.deepEqual(respiros('Está en el punto A, de coordenadas: mil, dos mil.'), ['Está en el punto A,', 'de coordenadas:', 'mil,', 'dos mil.'])
@@ -36,4 +36,12 @@ test('saltar a una tesis cae en su escena ya entrada, sin perder el principio de
   assert.equal(verTramo([0, 100], 5, 300), 108)
   assert.equal(verTramo([0], 0, 4), 3)
   assert.equal(verTramo([], 0, 1), 0)
+})
+
+test('el vídeo suena en el idioma de su narración, no en el de la app', () => {
+  const con = (narracion: string) => ({ tramos: [{ concepto: 'x', tesis: 'y', narracion, escena: { tipo: 'pregunta', pregunta: '?' } }] }) as unknown as GuionGrafico
+  assert.equal(idiomaDelGuion(con('Una pyme tiene su ERP y su banco, y no cuadran: faltan los euros de la factura.'), 'en'), 'es')
+  assert.equal(idiomaDelGuion(con('The bank and the ERP do not match, and this is the reason for it.'), 'es'), 'en')
+  assert.equal(idiomaDelGuion({ ...con('The bank and the ERP do not match.'), idioma: 'es' }, 'en'), 'es')
+  assert.equal(idiomaDelGuion(con('ERP, API, SQLite.'), 'en'), 'en')
 })

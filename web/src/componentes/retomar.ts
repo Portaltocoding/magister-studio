@@ -31,8 +31,26 @@ export function leerRutaFoco(hash: string, vista: 'hoy' | 'foco'): RutaFoco {
 // La ruta de una lección abierta: la idea va desde 1.
 export const rutaFoco = (mid: number, i: number) => `#/foco/${mid}/${i + 1}`
 
-// ¿Es la ruta de una lección abierta en foco (no la lista ni la de hoy)?
-export const esRutaLeccion = (hash: string) => /^#\/(?:foco|hoy\/foco)\/\d+(?:\/|$)/.test(hash)
+// Un documento cualquiera en modo foco (ADR-0024): #/foco/doc/<versión> y #/foco/doc/<versión>/<idea>. La versión es la
+// del documento en Tus fuentes; no es un material de un plan.
+export interface RutaDocumento {
+  version_id: number
+  idea: number | null
+}
+
+export function leerRutaDocumento(hash: string): RutaDocumento | null {
+  const partes = hash.replace(/^#\/?/, '').split('/')
+  const num = (x: string | undefined) => (x && /^\d+$/.test(x) && Number(x) > 0 ? Number(x) : null)
+  if (partes[0] !== 'foco' || partes[1] !== 'doc') return null
+  const v = num(partes[2])
+  return v ? { version_id: v, idea: num(partes[3]) } : null
+}
+
+// Sin idea, la ruta con la que se abre desde un botón; con idea (desde 0), la de una lección abierta.
+export const rutaFocoDocumento = (versionId: number, i?: number) => `#/foco/doc/${versionId}${i == null ? '' : `/${i + 1}`}`
+
+// ¿Es la ruta de una lección abierta en foco (no la lista ni la de hoy)? Un documento (#/foco/doc/12) también lo es.
+export const esRutaLeccion = (hash: string) => /^#\/(?:foco|hoy\/foco)\/(?:\d+|doc\/\d+)(?:\/|$)/.test(hash)
 
 // La idea que pide la ruta, sobre lo que llevabas. Solo vale para volver atrás (las ideas de más adelante pueden
 // tener una comprobación sin contestar); en otra idea, se empieza por su primer párrafo.

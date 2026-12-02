@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { enviarJson, listarPlanes, pedir, verPlan, type ResumenPlan, type VistaPlan } from '../api.ts'
+import { enviarJson, listarPlanes, pedir, verDocumentoChat, verPlan, type ResumenPlan, type VistaPlan } from '../api.ts'
+import { idVideoChat } from '../componentes/documentosChat.ts'
 import { planActivo, recordarPlan } from '../componentes/planActivo.ts'
 import { colorDeTema } from '../componentes/colorTema.ts'
 import Pensando from '../componentes/Pensando.tsx'
@@ -727,7 +728,66 @@ function NuevoVideo({ plan, estados, alHecho, alCancelar }: { plan: VistaPlan; e
   )
 }
 
+// El vídeo que el chat de Estudio libre ha hecho a petición (#/video/chat/<id>, ADR-0023): su guion es un fichero del
+// documento y se ve con el mismo reproductor, sin plan ni lección.
+function VideoDelChat({ id }: { id: number }) {
+  usarIdioma()
+  const [estado, setEstado] = useState<{ guion: GuionGrafico; titulo: string; conversacion: number } | 'fallo' | null>(null)
+  const [ReproductorEscena, setReproductorEscena] = useState(cargarEscena)
+  useEffect(() => {
+    let vigente = true
+    setEstado(null)
+    Promise.all([verDocumentoChat(id), pedir<GuionGrafico>(`/api/documentos/${id}/fichero/json`)])
+      .then(([d, guion]) => vigente && setEstado({ guion, titulo: d.titulo, conversacion: d.conversacion_id }))
+      .catch(() => vigente && setEstado('fallo'))
+    return () => {
+      vigente = false
+    }
+  }, [id])
+  return (
+    <div className="panel video-panel">
+      <div className="cabecera-panel">
+        <h1>{estado && estado !== 'fallo' && estado.titulo ? estado.titulo : t('video.animado')}</h1>
+        {estado && estado !== 'fallo' && (
+          <a className="boton" href={`#/conversacion/${estado.conversacion}`}>
+            {t('video.chat.volver')}
+          </a>
+        )}
+      </div>
+      {estado === 'fallo' ? (
+        <p className="nota" role="alert">
+          {t('video.chat.noCarga')}
+        </p>
+      ) : estado ? (
+        <FalloReproductor alReintentar={() => setReproductorEscena(cargarEscena)}>
+          <Suspense fallback={<Pensando texto={t('video.preparandoEscena')} />}>
+            <ReproductorEscena key={id} guion={estado.guion} />
+          </Suspense>
+        </FalloReproductor>
+      ) : (
+        <Pensando texto={t('video.preparandoEscena')} />
+      )}
+    </div>
+  )
+}
+
+// La ruta actual, para saber si se pide el vídeo de un documento del chat (el panel sigue a los cambios de #/…).
+function usarHash(): string {
+  const [hash, setHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const alCambiar = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', alCambiar)
+    return () => window.removeEventListener('hashchange', alCambiar)
+  }, [])
+  return hash
+}
+
 export default function PanelVideo() {
+  const id = idVideoChat(usarHash())
+  return id != null ? <VideoDelChat id={id} /> : <PanelVideoDePlan />
+}
+
+function PanelVideoDePlan() {
   usarIdioma() // los textos siguen al idioma
   const [plan, setPlan] = useState<VistaPlan | null | undefined>(undefined)
   const [estados, setEstados] = useState<Estados>({})

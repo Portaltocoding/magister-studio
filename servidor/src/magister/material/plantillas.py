@@ -80,14 +80,38 @@ def _repaso(repaso: list[dict]) -> str:
 
 
 def _montar_ficha(titulo: str, pie: str, salida: str, definiciones: list[dict], bloques: list[tuple[str, str]],
-                  repaso: list[dict]) -> str:
+                  repaso: list[dict], idioma: str = "es") -> str:
     defs = "\n".join(
         f"- **{d['termino']}**{f' ({d['ingles']})' if _ingles_util(d) else ''}: {d['definicion'].rstrip('.')}." for d in definiciones
     )
     cuerpo = "\n\n".join(f"## {t} {{.nb}}\n\n{texto.strip()}" for t, texto in bloques)
-    plantilla = (CARPETA / "apuntes_ficha.md").read_text(encoding="utf-8")
+    plantilla = _idioma((CARPETA / "apuntes_ficha.md").read_text(encoding="utf-8"), idioma)
     return montar(plantilla, {"titulo": titulo, "pie": pie, "salida": salida, "definiciones": defs or "-",
                               "bloques": cuerpo, "repaso": _repaso(repaso)})
+
+
+# Las etiquetas fijas de las plantillas, en inglés: los documentos que el chat prepara a quien le escribe en inglés. Solo
+# se cambian en el texto de la plantilla (nunca en lo que escribió el modelo).
+EN = {
+    "Las palabras de la lección": "The words of this document", "Definiciones": "Definitions",
+    "Repaso sin mirar": "Review without looking", "Práctica · Repaso": "Practice · Review", "Repaso": "Review",
+    "Contesta cada pregunta de memoria, en voz alta o por escrito. Solo después compara con la respuesta en gris: si no te "
+    "salía, vuelve al bloque que indica.": "Answer each question from memory, aloud or in writing. Only then compare with "
+    "the answer in grey: if it did not come to you, go back to that block.",
+    "Con qué saldrás:": "You will leave with:", "Teoría": "Theory",
+    "Contesta cada ficha de memoria. Solo después compara con la respuesta en gris.": "Answer each card from memory. Only then "
+    "compare with the answer in grey.",
+}
+
+
+def _idioma(plantilla: str, idioma: str) -> str:
+    """La plantilla con sus etiquetas en inglés si `idioma` es «en» (las más largas primero, para que «Repaso» no pise a
+    «Repaso sin mirar»)."""
+    if idioma != "en":
+        return plantilla
+    for es, en in sorted(EN.items(), key=lambda kv: -len(kv[0])):
+        plantilla = plantilla.replace(es, en)
+    return plantilla
 
 
 def _etq(texto: str) -> str:
@@ -96,12 +120,13 @@ def _etq(texto: str) -> str:
 
 def montar_apuntes(titulo: str, pie: str, salida: str, definiciones: list[dict], bloques: list[tuple[str, str]],
                    repaso: list[dict], clave: str = "", objetivos: list[str] | None = None, tema: str = "",
-                   estilo: str = "libro") -> str:
+                   estilo: str = "libro", idioma: str = "es") -> str:
     """Los apuntes con la maqueta del libro (practica.css): portada negra, definiciones en rejilla,
     cada bloque como página de teoría (amarilla) y el repaso como práctica (verde)."""
     objetivos = objetivos or []
+    en = idioma == "en"
     if estilo == "ficha":
-        return _montar_ficha(titulo, pie, salida, definiciones, bloques, repaso)
+        return _montar_ficha(titulo, pie, salida, definiciones, bloques, repaso, idioma)
     defs = "\n".join(
         f"::: marco\n**{d['termino']}**{f' · *{d['ingles']}*' if _ingles_util(d) else ''}\n\n{d['definicion'].rstrip('.')}.\n:::"
         for d in definiciones
@@ -110,16 +135,35 @@ def montar_apuntes(titulo: str, pie: str, salida: str, definiciones: list[dict],
     # Ningún bloque abre página: el primero sigue a las definiciones donde acaben (si abría página y la rejilla se
     # pasaba por una tarjeta, quedaba una página con esa tarjeta sola: el aviso «casi vacía» del motor).
     cuerpo = "\n\n".join(
-        f"::: teoria\n## {t} {{.nb etq=\"{_etq(f'Teoría · {i} de {total}')}\"}}\n\n{texto.strip()}\n:::"
+        f"::: teoria\n## {t} {{.nb etq=\"{_etq(f'Theory · {i} of {total}' if en else f'Teoría · {i} de {total}')}\"}}\n\n{texto.strip()}\n:::"
         for i, (t, texto) in enumerate(bloques, start=1)
     )
     preguntas = _repaso(repaso)
     palabras = sum(len(texto.split()) for _, texto in bloques)
+    minutos = max(5, round(palabras / 180))
     entrada = (f"Lección {clave} de **{tema}**. " if clave and tema else "") + (
-        f"{total} bloques, unos {max(5, round(palabras / 180))} minutos de lectura, y {len(repaso)} preguntas para repasar sin mirar."
+        f"{total} blocks, about {minutos} minutes of reading, and {len(repaso)} questions to review without looking."
+        if en else f"{total} bloques, unos {minutos} minutos de lectura, y {len(repaso)} preguntas para repasar sin mirar."
     )
     numero = "".join(ch for ch in clave if ch.isdigit()) or clave or "·"
-    plantilla = (CARPETA / "apuntes.md").read_text(encoding="utf-8")
+    plantilla = _idioma((CARPETA / "apuntes.md").read_text(encoding="utf-8"), idioma)
     return montar(plantilla, {"titulo": titulo, "pie": pie, "salida": salida, "definiciones": defs or "::: marco\n-\n:::",
                               "bloques": cuerpo, "repaso": preguntas, "entrada": entrada,
                               "salir": "; ".join(o.rstrip(".") for o in objetivos) or titulo, "num": numero})
+
+
+def montar_fichas(titulo: str, pie: str, salida: str, definiciones: list[dict], tarjetas: list[dict], idioma: str = "es") -> str:
+    """Las fichas de repaso en PDF con la maqueta del libro: portada, las palabras clave (si las hay) y cada ficha como
+    una pregunta de «Repaso sin mirar», con la respuesta en gris debajo para comparar después. `tarjetas` son
+    {enunciado, fantasma} (el mismo formato que las preguntas del repaso de una lección)."""
+    defs = "\n".join(
+        f"::: marco\n**{d['termino']}**{f' · *{d['ingles']}*' if _ingles_util(d) else ''}\n\n{d['definicion'].rstrip('.')}.\n:::"
+        for d in definiciones
+    )
+    if defs:
+        defs = _idioma('## Las palabras de la lección {etq="Definiciones"}\n\n::: rejilla\n' + defs + "\n:::\n", idioma)
+    en = idioma == "en"
+    entrada = f"{len(tarjetas)} cards to review without looking." if en else f"{len(tarjetas)} fichas para repasar sin mirar."
+    plantilla = _idioma((CARPETA / "fichas.md").read_text(encoding="utf-8"), idioma)
+    return montar(plantilla, {"titulo": titulo, "pie": pie, "salida": salida, "entrada": entrada,
+                              "salir": titulo, "num": "·", "definiciones": defs, "repaso": _repaso(tarjetas)})

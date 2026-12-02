@@ -51,13 +51,22 @@ def _como_dict(r: Recuperado) -> dict:
             "externo": "adjunto", "version_id": r.version_id}
 
 
-async def fragmentos(buscador: Buscador | None, version_ids: list[int], consulta: str, mensaje: str, k: int) -> list[dict]:
+async def fragmentos(buscador: Buscador | None, version_ids: list[int], consulta: str, mensaje: str, k: int,
+                     completo_max: int = 0) -> list[dict]:
     """Los fragmentos de lo adjuntado para este turno. Si el mensaje señala («esto») o es vago, primero los primeros de
-    cada documento; después, los más relevantes dentro de esas versiones (sin umbral: lo adjuntado cuenta siempre)."""
+    cada documento; después, los más relevantes dentro de esas versiones (sin umbral: lo adjuntado cuenta siempre).
+
+    Con `completo_max`, si lo adjuntado es corto (entre todos los documentos, esos caracteres o menos) se lee entero:
+    todos sus fragmentos, en orden y sin tope, en vez de `MAX_FRAGMENTOS`. Siguen siendo fragmentos con su id (las citas
+    apuntan a su sitio exacto) y van marcados como externos como los demás."""
     if buscador is None or not version_ids:
         return []
     ids = list(version_ids)
     try:
+        if completo_max > 0:
+            enteros = await buscador.fragmentos_completos(ids, completo_max)
+            if enteros:
+                return [_como_dict(r) for r in enteros]
         primeros: list[Recuperado] = []
         if es_deictico(mensaje):
             primeros = await buscador.primeros_fragmentos(ids, POR_DOCUMENTO)
@@ -94,8 +103,8 @@ def bloque(resumen_: list[dict]) -> str:
         "«esto», «estos documentos» o «el PDF», se refiere a ellos: nunca le preguntes qué es «esto». Apóyate en sus "
         "fragmentos (si vienen en <fragmentos>) y en el esquema de abajo.\n"
         "Si pide un roadmap o un plan de estudio de esto, el tema es el de estos documentos. Si pide un proyecto paso a "
-        "paso, resume en pocas líneas el proyecto que saldría de ellos (nombre y qué construiría) y dile que lo crea en "
-        "«Proyectos» con ese nombre y esa idea: desde el chat no puedes crear proyectos.\n"
+        "paso, resume en pocas líneas el proyecto que saldría de ellos (nombre y qué construiría): la app le enseña un "
+        "botón «Crear este proyecto» con ese borrador y lo crea él al pulsarlo (tú no creas nada por tu cuenta).\n"
         f"{AVISO}\n<documentos_adjuntos>\n{_documentos(resumen_)}\n</documentos_adjuntos>"
     )
 

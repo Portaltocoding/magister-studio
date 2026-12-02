@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { t, type Clave } from '../i18n/i18n.ts'
 import { ErrorApi, EVENTO_NOTAS, type EventoTutor, type Mensaje, type Propuesta } from '../api.ts'
 import type { Burbuja } from './Hilo.tsx'
+import { porMensaje, type DocumentoChat } from './documentosChat.ts'
+import { documentosFoco } from './focoDocumento.ts'
 import { errorLegible, esSinConexion, mensajeSinConexion } from './errores.ts'
 import { escribirEnChat } from './preferencias.ts'
 import { crearTurnos, trasFalloAlEnviar, trasFalloSinConexion } from './turnos.ts'
@@ -12,7 +14,7 @@ export const mensajeYaAceptado = () => t('pensando.yaAceptado')
 let contador = 0
 const claveNueva = () => `tmp-${++contador}`
 
-export const aBurbuja = (m: Mensaje): Burbuja => ({
+export const aBurbuja = (m: Mensaje, documentos: DocumentoChat[] = []): Burbuja => ({
   clave: `m-${m.id}`,
   rol: m.rol,
   contenido: m.contenido,
@@ -21,6 +23,9 @@ export const aBurbuja = (m: Mensaje): Burbuja => ({
   traza: m.traza_id ?? undefined,
   voto: m.voto ?? null,
   noCuenta: m.cuenta === false,
+  documentos: documentos.length ? documentos : undefined,
+  proyecto: m.respuestas_rapidas?.proyecto,
+  foco: documentosFoco(m.respuestas_rapidas).length ? documentosFoco(m.respuestas_rapidas) : undefined,
 })
 
 // Las respuestas rápidas guardadas solo valen si su mensaje sigue siendo el último del hilo.
@@ -30,7 +35,7 @@ export const respuestasDelUltimo = (ms: Mensaje[]): { valor: string; etiqueta: s
 }
 
 // Lo que se enseña de cada nodo del grafo mientras trabaja; el diccionario (pensando.fase.<nodo>) lo da en el idioma de ahora.
-const NODOS_FASE = ['extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
+const NODOS_FASE = ['proyecto', 'extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
 export const nombreFase = (nodo: string): string => (NODOS_FASE.includes(nodo) ? t(`pensando.fase.${nodo}` as Clave) : nodo)
 
 // Lo que se ve mientras llega la respuesta: los pasos hechos, el pulso del modelo (cada señal mientras razona) y, si
@@ -112,6 +117,15 @@ export function usarConversacion(
               break
             case 'opciones':
               setOpciones(ev.opciones)
+              break
+            case 'documento':
+              actualizarUltima((b) => ({ ...b, documentos: [...(b.documentos ?? []), ev.documento] }))
+              break
+            case 'foco_documento':
+              actualizarUltima((b) => ({ ...b, foco: ev.documentos }))
+              break
+            case 'proyecto_borrador':
+              actualizarUltima((b) => ({ ...b, proyecto: { nombre: ev.nombre, idea: ev.idea } }))
               break
             case 'acciones':
               actualizarUltima((b) => ({ ...b, acciones: ev.acciones }))
@@ -212,8 +226,9 @@ export function usarConversacion(
   }, [turnos])
 
   // El hilo guardado (al abrir o recargar): las respuestas rápidas del último mensaje, si es del tutor, vuelven a salir.
-  const cargar = useCallback((ms: Mensaje[]) => {
-    setBurbujas(ms.map(aBurbuja))
+  const cargar = useCallback((ms: Mensaje[], documentos: DocumentoChat[] = []) => {
+    const deCada = porMensaje(documentos)
+    setBurbujas(ms.map((m) => aBurbuja(m, deCada.get(m.id) ?? [])))
     setOpciones(respuestasDelUltimo(ms))
   }, [])
 

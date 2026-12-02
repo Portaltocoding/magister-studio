@@ -1,5 +1,5 @@
 from magister.cerebro.modelo import Llamada, llenar_desde_resultado
-from magister.observar.cuota import MINUTOS_GUION, actualizar, coste_de_video, fraccion_por_coste
+from magister.observar.cuota import MAX_FRACCION_POR_DOLAR, MINUTOS_GUION, actualizar, coste_de_video, fraccion_por_coste
 
 
 def limites(sesion: float, semana: float, reinicia_s: int = 100, reinicia_w: int = 900) -> dict:
@@ -42,6 +42,16 @@ def test_sin_limites_solo_suma_el_coste():
 def test_la_calibracion_es_la_mediana_y_pide_varias_muestras():
     assert fraccion_por_coste({"muestras": {"sesion": [0.1, 0.2]}}, "sesion") is None
     assert fraccion_por_coste({"muestras": {"sesion": [0.1, 5.0, 0.2]}}, "sesion") == 0.2
+
+
+def test_lo_que_gastas_fuera_de_magister_no_se_toma_por_magister():
+    # La barra sube 10 puntos con 0,1 céntimos de Magister: era Claude Code u otra cosa, no se guarda como muestra.
+    e = actualizar({}, limites(0.40, 0.20), 0.0)
+    e = actualizar(e, limites(0.50, 0.20), 0.001)
+    assert e["muestras"]["sesion"] == [] and e["pendiente"]["sesion"] == 0.0
+    # Y las que ya estaban guardadas así no cuentan para calibrar.
+    muestras = [0.1, 0.2, 0.3, MAX_FRACCION_POR_DOLAR * 20, MAX_FRACCION_POR_DOLAR * 30, MAX_FRACCION_POR_DOLAR * 40]
+    assert fraccion_por_coste({"muestras": {"sesion": muestras}}, "sesion") == 0.2
 
 
 def test_el_video_escala_con_la_duracion():

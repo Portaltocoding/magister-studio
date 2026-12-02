@@ -99,7 +99,7 @@ def hacer_recuperar(buscador: Buscador):
         # mensaje señala «esto»), siempre delante de lo que traiga la búsqueda normal.
         adjuntos = list(estado.get("adjuntos") or [])
         resumen = await adj.resumen(buscador, adjuntos)
-        de_adjuntos = await adj.fragmentos(buscador, adjuntos, consulta, estado.get("mensaje", ""), K) if resumen else []
+        de_adjuntos = await adj.fragmentos(buscador, adjuntos, consulta, estado.get("mensaje", ""), K, ajustes.adjunto_completo_max) if resumen else []
         if de_adjuntos and adj.es_deictico(estado.get("mensaje", "")):
             # «Esto» no se busca en la biblioteca: no diría nada y gastaría una búsqueda.
             return {"recuperados": de_adjuntos, "busqueda_id": None, "adjuntos_resumen": resumen}

@@ -9,7 +9,8 @@ import Pensando from '../componentes/Pensando.tsx'
 import { guardarAjustesVoz, leerAjustesVoz, Locutor, VELOCIDADES } from '../componentes/voz.ts'
 import { Composicion, type PropsComposicion } from './Composicion.tsx'
 import { accionDeTecla, AYUDA_TECLAS, fotogramaTrasTecla } from './teclas.ts'
-import { ALTO, ANCHO, FPS, lineaDeTiempo, tramoEn, trozoEn, verTramo, type GuionGrafico } from './tipos.ts'
+import { ALTO, ANCHO, FPS, idiomaDelGuion, lineaDeTiempo, tramoEn, trozoEn, verTramo, type GuionGrafico } from './tipos.ts'
+import { idiomaActual } from '../i18n/i18n.ts'
 import { prepararVoz } from './vozVideo.ts'
 import { avance, avisoVoz, conMagister as hayMagister, esperaEn, puedeEmpezar, reubicar, type EstadoVoz } from './vozPorTramos.ts'
 
@@ -197,7 +198,7 @@ function Reproductor({ guion, segundo, voz, sinEsperar }: { guion: GuionGrafico;
   useEffect(() => {
     const p = player.current
     if (!p || !hayNavegador) return
-    const l = (locutor.current ??= new Locutor())
+    const l = (locutor.current ??= new Locutor(idiomaDelGuion(guion, idiomaActual())))
     let dicho = -1
     const decir = (i: number, frame: number) => {
       dicho = i

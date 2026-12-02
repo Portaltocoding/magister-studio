@@ -36,6 +36,8 @@ interface Globo {
 
 interface Props {
   mid: number
+  // Otra ruta para pedir la ayuda (un documento, ADR-0024: primero el documento, luego tus fuentes y la web).
+  rutaParrafo?: string
   claveBloque: string
   // El párrafo activo de la idea.
   parrafo: HTMLElement | null
@@ -55,10 +57,12 @@ interface Props {
   alRespuesta?: (parrafo: HTMLElement, accion: Accion, texto: string) => void
 }
 
-export default function Companera({ mid, claveBloque, parrafo, estrecho, alPalabras, enMapa = [], abrir = 0, desplazadoHace, esDuda, alDuda, alRespuesta }: Props) {
+export default function Companera({ mid, rutaParrafo, claveBloque, parrafo, estrecho, alPalabras, enMapa = [], abrir = 0, desplazadoHace, esDuda, alDuda, alRespuesta }: Props) {
   usarIdioma() // los textos siguen al idioma
   const [abierta, setAbierta] = useState(false)
   const [respuesta, setRespuesta] = useState<string | null>(null)
+  // De dónde salió lo que dice (solo en un documento): sus otras fuentes o la web.
+  const [origen, setOrigen] = useState<string | null>(null)
   const [cargando, setCargando] = useState(false)
   const [pregunta, setPregunta] = useState('')
   const [globo, setGlobo] = useState<Globo | null>(null)
@@ -126,12 +130,14 @@ export default function Companera({ mid, claveBloque, parrafo, estrecho, alPalab
     setAbierta(true)
     setCargando(true)
     setRespuesta(null)
+    setOrigen(null)
     try {
-      const r = await pedir<{ texto: string }>(
-        `/api/estudio/${mid}/parrafo`,
+      const r = await pedir<{ texto: string; origen?: string }>(
+        rutaParrafo ?? `/api/estudio/${mid}/parrafo`,
         enviarJson({ clave: claveBloque, parrafo: parrafo.innerText.slice(0, 3900), accion, pregunta: texto ?? null }),
       )
       setRespuesta(r.texto)
+      setOrigen(r.origen ?? null)
       alRespuesta?.(parrafo, accion, r.texto)
       if (accion === 'clave' && alPalabras) {
         const palabras = (r.texto.match(/«([^»]{2,40})»|\*\*([^*]{2,40})\*\*/g) ?? []).map((x) => x.replace(/[«»*]/g, ''))
@@ -219,6 +225,8 @@ export default function Companera({ mid, claveBloque, parrafo, estrecho, alPalab
             )}
             {cargando && <p className="companera-pensando">{t('companera.pensando')}</p>}
             {respuesta && <p className="companera-respuesta">{respuesta.replace(/\*\*/g, '')}</p>}
+            {respuesta && origen === 'fuentes' && <p className="companera-guardada">{t('companera.origenFuentes')}</p>}
+            {respuesta && origen === 'web' && <p className="companera-guardada">{t('companera.origenWeb')}</p>}
             {respuesta && alRespuesta && <p className="companera-guardada">{t('companera.guardada')}</p>}
             {esDuda && !cargando && !respuesta && (
               <p className="companera-guardada">{t('companera.duda')}</p>

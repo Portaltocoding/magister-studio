@@ -1,0 +1,32 @@
+/* ===== Documentos que el chat prepara a petición, borrador de proyecto y su lista en Mis notas ===== */
+.doc-chat {
+  margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--borde);
+  background: var(--fondo); text-align: left; display: flex; flex-direction: column; gap: 8px;
+}
+.doc-chat p { margin: 0; }
+.doc-cabecera { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.doc-tipo { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; color: var(--suave); }
+.doc-fase { font-size: 0.9rem; color: var(--texto); }
+.doc-titulo { font-weight: 700; }
+.doc-botones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.doc-botones a.boton, .doc-botones a.boton-mini { text-decoration: none; display: inline-block; }
+.doc-botones .boton-secundario { background: transparent; }
+.doc-fallido { border-color: color-mix(in srgb, #c2453a 45%, var(--borde)); }
+.doc-barra { display: block; height: 6px; border-radius: 999px; background: var(--borde); overflow: hidden; }
+.doc-barra > span { display: block; height: 100%; border-radius: 999px; background: var(--acento); transition: width 400ms ease; }
+.doc-barra > .doc-barra-vaga { width: 32%; animation: doc-vaga 1.6s ease-in-out infinite; }
+@keyframes doc-vaga { 0% { transform: translateX(-100%); } 100% { transform: translateX(320%); } }
+@media (prefers-reduced-motion: reduce) {
+  .doc-barra > .doc-barra-vaga { animation: none; width: 100%; opacity: 0.4; }
+  .doc-barra > span { transition: none; }
+}
+
+/* La lista de Mis notas */
+.notas-docs { margin-top: 28px; }
+.notas-docs h2 { margin: 0 0 4px; font-size: 1.1rem; }
+.notas-docs-lista { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.nota-doc {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px;
+  border: 1px solid var(--borde); border-radius: 14px; background: var(--tarjeta); padding: 10px 16px;
+}
+.nota-doc-datos { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

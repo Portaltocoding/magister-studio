@@ -25,6 +25,7 @@ from magister.api.esquemas import (
 )
 from magister.api.flujo import Turno, flujo_tutor
 from magister.api.rutas_asesor import tras_respuesta
+from magister.api.rutas_documentos import atajo, eventos_del_atajo
 from magister.config import ajustes
 from magister.datos import conversaciones as dc
 from magister.datos.sesion import nueva_sesion, sesion_por_peticion
@@ -122,8 +123,16 @@ async def crear_conversacion(
 
 @rutas.delete("/conversaciones/{cid}", status_code=204)
 async def borrar_conversacion(cid: int, s: AsyncSession = Depends(sesion_por_peticion)) -> None:
+    from magister.datos import documentos_chat as dd
+    from magister.trabajos import cola
+
+    docs = await dd.de_conversacion(cid)  # sus filas se van con ella (cascada); los ficheros y los trabajos, a mano
     if not await dc.borrar_conversacion(s, cid):
         raise HTTPException(404, "conversación no encontrada")
+    for d in docs:
+        if d.trabajo_id is not None:
+            await cola.cancelar(d.trabajo_id)
+        dd.borrar_ficheros(d.id)
     await ejecutar.borrar_hilo(cid)
 
 
@@ -231,8 +240,15 @@ def guardador(cid: int, cuenta: bool):
     async def guardar(texto: str, estado: str, ms_primer: int | None, ms_total: int, extra: dict) -> int:
         from magister.cerebro.modelo import traza_actual
 
+        # Las respuestas rápidas del mensaje: las del diagnóstico o de «¿qué documento?», o el borrador de un proyecto.
+        rapidas = (extra.get("opciones") or ({"proyecto": extra["proyecto"]} if extra.get("proyecto") else None)
+                   or ({"foco": extra["foco"]} if extra.get("foco") else None))
         mid = await dc.guardar_respuesta(cid, texto, estado, ajustes.modelo, ajustes.motor, ms_primer, ms_total, cuenta,
-                                         traza_actual.get(), extra.get("opciones"))
+                                         traza_actual.get(), rapidas)
+        if extra.get("documento_id"):
+            from magister.datos import documentos_chat as dd
+
+            await dd.vincular_mensaje(int(extra["documento_id"]), mid)
         if extra.get("citas"):
             await dc.guardar_citas(mid, extra["citas"], extra.get("busqueda_id"))
         return mid
@@ -271,17 +287,22 @@ async def enviar_mensaje(
     fase_inicial = "diagnostico" if p.tipo == "plan" else "estudio"
     async with turno_en_curso(cid) as turno:
         turnos = await historial_del_turno(cid, p.pregunta_id, cuerpo.llamada) if p.pregunta_id else p.turnos
-        eventos = ejecutar.mensaje(cid, cuerpo.contenido, turnos, hoy(), fase_inicial, voz=cuerpo.voz,
-                                    extra={"llamada": cuerpo.llamada, "modo": cuerpo.modo, "plan_id_leccion": cuerpo.plan_id,
-                                           "leccion_clave": cuerpo.leccion_clave, "contexto": cuerpo.contexto,
-                                           "corregir": cuerpo.corregir and cuerpo.llamada,
-                                           "asesor": cuerpo.asesor,
-                                           "adjuntos": p.adjuntos or [],
-                                           "nota_guardada": p.nota is not None},
-                                    ahora=hora_actual())
-        eventos = _propuestas_con_sustitucion(eventos, cid)
-        if p.nota is not None:
-            eventos = _con_nota(p.nota, eventos)
+        # «Dame el PDF», «las fichas», «un proyecto paso a paso de esto»: lo contesta la app sin llamar al tutor.
+        pedido = atajo(cuerpo.contenido, p.tipo, cuerpo.voz, cuerpo.llamada, cuerpo.asesor)
+        if pedido is not None:
+            eventos = eventos_del_atajo(cid, pedido, cuerpo.contenido, turnos, p.adjuntos or [])
+        else:
+            eventos = ejecutar.mensaje(cid, cuerpo.contenido, turnos, hoy(), fase_inicial, voz=cuerpo.voz,
+                                        extra={"llamada": cuerpo.llamada, "modo": cuerpo.modo, "plan_id_leccion": cuerpo.plan_id,
+                                               "leccion_clave": cuerpo.leccion_clave, "contexto": cuerpo.contexto,
+                                               "corregir": cuerpo.corregir and cuerpo.llamada,
+                                               "asesor": cuerpo.asesor,
+                                               "adjuntos": p.adjuntos or [],
+                                               "nota_guardada": p.nota is not None},
+                                        ahora=hora_actual())
+            eventos = _propuestas_con_sustitucion(eventos, cid)
+            if p.nota is not None:
+                eventos = _con_nota(p.nota, eventos)
         eventos = turno.eventos(eventos)
         texto, mensaje_id = [], None
         # «Parar» antes de la primera palabra deja la respuesta vacía como «interrumpido» (tu pregunta no queda suelta

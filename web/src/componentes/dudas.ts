@@ -91,8 +91,9 @@ interface Almacen {
   removeItem(k: string): void
 }
 
-const claveDudas = (mid: number) => `magister-dudas-${mid}`
-const claveNotas = (mid: number) => `magister-notas-${mid}`
+// `mid` es el id de unos apuntes o, en un documento (ADR-0024), «doc-<versión>».
+const claveDudas = (mid: number | string) => `magister-dudas-${mid}`
+const claveNotas = (mid: number | string) => `magister-notas-${mid}`
 
 function leerLista<T>(almacen: Almacen | null | undefined, clave: string, valida: (x: unknown) => boolean): T[] {
   try {
@@ -117,8 +118,8 @@ const esFila = (x: unknown) => {
   return !!o && typeof o.clave === 'string' && typeof o.u === 'number'
 }
 
-export const leerDudas = (almacen: Almacen | null | undefined, mid: number) => leerLista<Duda>(almacen, claveDudas(mid), esFila)
-export const guardarDudas = (almacen: Almacen | null | undefined, mid: number, d: readonly Duda[]) => guardarLista(almacen, claveDudas(mid), d)
-export const leerNotas = (almacen: Almacen | null | undefined, mid: number) =>
+export const leerDudas = (almacen: Almacen | null | undefined, mid: number | string) => leerLista<Duda>(almacen, claveDudas(mid), esFila)
+export const guardarDudas = (almacen: Almacen | null | undefined, mid: number | string, d: readonly Duda[]) => guardarLista(almacen, claveDudas(mid), d)
+export const leerNotas = (almacen: Almacen | null | undefined, mid: number | string) =>
   leerLista<Nota>(almacen, claveNotas(mid), (x) => esFila(x) && typeof (x as { respuesta?: unknown }).respuesta === 'string')
-export const guardarNotas = (almacen: Almacen | null | undefined, mid: number, n: readonly Nota[]) => guardarLista(almacen, claveNotas(mid), n)
+export const guardarNotas = (almacen: Almacen | null | undefined, mid: number | string, n: readonly Nota[]) => guardarLista(almacen, claveNotas(mid), n)

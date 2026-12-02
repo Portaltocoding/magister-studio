@@ -4,6 +4,7 @@ import { usarIdioma } from '../i18n/usarIdioma.ts'
 import Vacio, { irARuta } from '../componentes/Vacio.tsx'
 import Cargando, { mensajeDe, TextoError } from '../componentes/Cargando.tsx'
 import { avisoIncompleta } from '../componentes/bibliotecaLeccion.ts'
+import { rutaFocoDocumento } from '../componentes/retomar.ts'
 import {
   pedir,
   crearFuente,
@@ -290,6 +291,11 @@ export default function PanelFuentes() {
                     </td>
                     <td>{d.fragmentos}</td>
                     <td>
+                      {d.version?.estado === 'lista' && (
+                        <a className="boton-mini" href={rutaFocoDocumento(d.version.id)} title={t('fuen.estudiarFocoTitulo')}>
+                          {t('fuen.estudiarFoco')}
+                        </a>
+                      )}{' '}
                       <button
                         className="borrar"
                         aria-label={t('fuen.borrarDoc', { titulo: d.titulo })}

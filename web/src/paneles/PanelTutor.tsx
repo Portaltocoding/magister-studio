@@ -39,6 +39,7 @@ import { avisoDictado, enVivo, leerPermisoDictado, olvidarPermisoDictado, unirDi
 import { debeIgnorar, desplazarA, usarParrafoActivo, type Pantalla } from '../componentes/parrafos.ts'
 import { guardarZen, leerZen, PIE_ASOMA_MS, pieVisible, progresoLeccion } from '../componentes/zen.ts'
 import { usarPomodoro } from '../componentes/pomodoro.ts'
+import { claveLocalDocumento } from '../componentes/focoDocumento.ts'
 import { crearPomodoro, mmssDe, relojParado, textoReloj } from '../componentes/relojFoco.ts'
 import { usarLeerEnVoz } from '../componentes/usarLeerEnVoz.ts'
 import NotasFoco from '../componentes/NotasFoco.tsx'
@@ -78,11 +79,13 @@ import {
 import {
   aplicarIdea,
   esRutaLeccion,
+  leerRutaDocumento,
   leerRutaFoco,
   leerRutaRecordada,
   olvidarRutaRecordada,
   rutaDeVuelta,
   rutaFoco,
+  rutaFocoDocumento,
   textoSeguir,
   volverA,
 } from '../componentes/retomar.ts'
@@ -136,6 +139,11 @@ export interface Leccion {
   calentamiento?: DatosCalentamiento
   definiciones: Definicion[]
   formulas: Formula[]
+  // Un documento cualquiera en modo foco (ADR-0024): sin plan ni apuntes de Magister; `material_id` vale su versión.
+  documento?: { version_id: number }
+  // Sus preguntas se están preparando (salen al terminar) o no se pudieron preparar.
+  preparando?: boolean
+  error_preguntas?: boolean
 }
 
 // Una lección que se puede estudiar en foco: la de hoy u otra con apuntes.
@@ -300,8 +308,8 @@ function AsaAncho({ ancho, alCambiar, papel }: { ancho: number; alCambiar: (n: n
 
 const almacenLocal = () => (typeof localStorage === 'undefined' ? null : localStorage)
 
-const claveAvance = (mid: number) => `magister-foco-${mid}`
-export function leerAvance(mid: number): Avance | null {
+const claveAvance = (mid: number | string) => `magister-foco-${mid}`
+export function leerAvance(mid: number | string): Avance | null {
   try {
     const t = localStorage.getItem(claveAvance(mid))
     return t ? (JSON.parse(t) as Avance) : null
@@ -309,7 +317,7 @@ export function leerAvance(mid: number): Avance | null {
     return null
   }
 }
-function guardarAvance(mid: number, a: Avance | null) {
+function guardarAvance(mid: number | string, a: Avance | null) {
   try {
     if (a) localStorage.setItem(claveAvance(mid), JSON.stringify(a))
     else localStorage.removeItem(claveAvance(mid))
@@ -326,6 +334,12 @@ export async function cargarLeccion(mid: number): Promise<Leccion> {
   return { ...l, material_id: mid, formulas: l.formulas ?? [] }
 }
 
+// Un documento cualquiera como si fuera una lección (ADR-0024): cada apartado, una idea con su texto tal cual.
+export async function cargarDocumento(versionId: number): Promise<Leccion> {
+  const l = await pedir<Omit<Leccion, 'material_id'>>(`/api/foco/documento/${versionId}`)
+  return { ...l, material_id: versionId, formulas: l.formulas ?? [], definiciones: l.definiciones ?? [] }
+}
+
 // Una comprobación al final de cada idea: respondes de memoria y el tutor corrige. Lo escrito lo guarda la lección
 // (no se pierde al cambiar de idea) y la pregunta se sirve desde la lección, una sola vez.
 function Comprobar({
@@ -335,6 +349,7 @@ function Comprobar({
   alCambiar,
   alAcabar,
   dictar = 0,
+  documento,
 }: {
   pregunta: NonNullable<Bloque['pregunta']>
   valor: string
@@ -343,6 +358,8 @@ function Comprobar({
   alAcabar: (nota: string) => void
   // Sube con la tecla D (fuera de la caja): dictar o dejar de dictar, en las habladas.
   dictar?: number
+  // La versión del documento (ADR-0024): se corrige con el texto de la idea y no cuenta para el repaso espaciado.
+  documento?: number
 }) {
   const [nota, setNota] = useState<string | null>(null)
   const [explicacion, setExplicacion] = useState('')
@@ -382,14 +399,21 @@ function Comprobar({
     setError(null)
     let final: string | null = null
     try {
-      for await (const ev of flujo<{ tipo: string; nota?: string; t?: string; detalle?: string }>('/api/practica/intentos', {
-        pregunta_id: pregunta.pregunta_id,
-        concepto_id: pregunta.concepto_id,
-        respuesta,
-        confianza,
-        clave: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
-        latencia_ms: Date.now() - inicio,
-      })) {
+      const cuerpo =
+        documento != null
+          ? { version_id: documento, clave: pregunta.concepto_id, respuesta, confianza, latencia_ms: Date.now() - inicio }
+          : {
+              pregunta_id: pregunta.pregunta_id,
+              concepto_id: pregunta.concepto_id,
+              respuesta,
+              confianza,
+              clave: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+              latencia_ms: Date.now() - inicio,
+            }
+      for await (const ev of flujo<{ tipo: string; nota?: string; t?: string; detalle?: string }>(
+        documento != null ? '/api/foco/documento/intentos' : '/api/practica/intentos',
+        cuerpo,
+      )) {
         if (ev.tipo === 'nota' && ev.nota) {
           setNota(ev.nota)
           final = ev.nota
@@ -573,6 +597,8 @@ interface PropsFoco {
   inicial: Avance | null
   alSalir: () => void
   irA: (m: IdModo) => void
+  // Un documento cuyas preguntas fallaron: volver a pedirlas.
+  alReintentarPreguntas?: () => void
 }
 
 // Pantallas estrechas: la mascota baja al pie y su bocadillo sale desde abajo.
@@ -594,10 +620,14 @@ const SALIDA_MS = 160
 const SEGUIAS_MS = 4000
 
 // Una lección en modo foco: una idea cada vez, con su comprobación.
-export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSalir, irA }: PropsFoco) {
+export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSalir, irA, alReintentarPreguntas }: PropsFoco) {
   usarIdioma() // los textos siguen al idioma
   const { bloques } = leccion
   const mid = leccion.material_id
+  // Un documento (ADR-0024): sin plan, sin apuntes de Magister y con su propia clave para lo que se recuerda del avance.
+  const esDoc = !!leccion.documento
+  const versionDoc = leccion.documento?.version_id ?? 0
+  const idLocal: number | string = esDoc ? claveLocalDocumento(versionDoc) : mid
   const [i, setI] = useState(inicial?.i ?? 0)
   const [comprobado, setComprobado] = useState<Record<string, string>>(inicial?.comprobado ?? {})
   const [borradores, setBorradores] = useState<Record<string, Borrador>>(inicial?.borradores ?? {})
@@ -613,15 +643,15 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   // Para volver a pintar los ajustes al quitar el permiso de dictado.
   const [, setPermisoQuitado] = useState(0)
   // «No lo entiendo» (N): las dudas y lo que te explicó la mascota de cada párrafo, guardados por lección.
-  const [dudas, setDudas] = useState<Duda[]>(() => leerDudas(almacenLocal(), leccion.material_id))
-  const [notas, setNotas] = useState<Nota[]>(() => leerNotas(almacenLocal(), leccion.material_id))
+  const [dudas, setDudas] = useState<Duda[]>(() => leerDudas(almacenLocal(), idLocal))
+  const [notas, setNotas] = useState<Nota[]>(() => leerNotas(almacenLocal(), idLocal))
   const [notasAbiertas, setNotasAbiertas] = useState<Set<string>>(() => new Set())
   const [explicando, setExplicando] = useState<string | null>(null)
   const [errorExplicar, setErrorExplicar] = useState<string | null>(null)
   // El aviso de antes de la comprobación, ya contestado («No, sigo») en estas ideas.
   const [avisoDudasVisto, setAvisoDudasVisto] = useState<Set<string>>(() => new Set())
   // Al volver otro día con dudas, lo primero es «Te quedaron estas dudas».
-  const [verDudas, setVerDudas] = useState(() => dudasDeOtroDia(leerDudas(almacenLocal(), leccion.material_id), Date.now()))
+  const [verDudas, setVerDudas] = useState(() => dudasDeOtroDia(leerDudas(almacenLocal(), idLocal), Date.now()))
   // Lo que se anuncia al lector de pantalla (duda marcada, lectura en voz alta…).
   const [anuncio, setAnuncio] = useState('')
   const estrecho = usarEstrecho()
@@ -660,7 +690,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   // En zen, el pie asoma un momento al cambiar de idea.
   const [pieAsoma, setPieAsoma] = useState(false)
   // Abrir el mapa no gasta nada: hacerlo leyendo la página es un botón dentro.
-  const { mapa, cambiar: cambiarMapa, anadir: anadirAlMapa, generar: generarMapa, generando: generandoMapa, errorMapa } = usarMapa(mid)
+  const { mapa, cambiar: cambiarMapa, anadir: anadirAlMapa, generar: generarMapa, generando: generandoMapa, errorMapa } = usarMapa(esDoc ? null : mid)
   const [papel, setPapel] = useState<HTMLDivElement | null>(null)
   const [seleccion, setSeleccion] = useState<{ texto: string; x: number; y: number } | null>(null)
   const ideasDesdeReexplicar = useRef(0)
@@ -722,8 +752,8 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   const reclamarRef = useRef<(enfocar?: boolean) => void>(() => undefined)
 
   // ----- Dudas («No lo entiendo») -----
-  useEffect(() => guardarDudas(almacenLocal(), mid, dudas), [mid, dudas])
-  useEffect(() => guardarNotas(almacenLocal(), mid, notas), [mid, notas])
+  useEffect(() => guardarDudas(almacenLocal(), idLocal, dudas), [idLocal, dudas])
+  useEffect(() => guardarNotas(almacenLocal(), idLocal, notas), [idLocal, notas])
   const textoUnidad = (el: HTMLElement) => (el.innerText || el.textContent || '').trim()
   const textosIdea = () => lista.map(textoUnidad)
   const dudasIdea = dudas.filter((d) => d.clave === b.clave)
@@ -754,7 +784,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
     for (const [k, d] of cuales.entries()) {
       setExplicando(cuales.length > 1 ? t('foco.explicandoN', { k: k + 1, n: cuales.length }) : t('foco.explicando'))
       try {
-        const r = await pedir<{ texto: string }>(`/api/estudio/${mid}/parrafo`, enviarJson({ clave: d.clave, parrafo: d.parrafo, accion: 'facil', pregunta: null }))
+        const r = await pedir<{ texto: string }>(esDoc ? `/api/foco/documento/${versionDoc}/parrafo` : `/api/estudio/${mid}/parrafo`, enviarJson({ clave: d.clave, parrafo: d.parrafo, accion: 'facil', pregunta: null }))
         const n: Nota = { clave: d.clave, u: d.u, texto: d.texto, respuesta: r.texto, accion: 'facil', en: Date.now() }
         setNotas((ns) => ponerNota(ns, n))
         setNotasAbiertas((s) => new Set(s).add(claveNota(n)))
@@ -788,8 +818,8 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
     }
   }, [desde])
   useEffect(() => {
-    window.history.replaceState({ ...(window.history.state ?? {}), desde }, '', rutaFoco(mid, i))
-  }, [mid, i, desde])
+    window.history.replaceState({ ...(window.history.state ?? {}), desde }, '', esDoc ? rutaFocoDocumento(versionDoc, i) : rutaFoco(mid, i))
+  }, [mid, i, desde, esDoc, versionDoc])
   const salirFoco = useCallback(() => {
     alSalir()
     volverA(desde)
@@ -847,17 +877,18 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   const relojTexto = textoReloj({ p: pomo.p, quedan: pomo.quedan, segundos, zen })
 
   useEffect(() => {
-    if (!cerrada) guardarAvance(mid, { i, comprobado, segundos, u, borradores, servidas, n: bloques.length, en: Date.now() })
-  }, [mid, i, comprobado, segundos, cerrada, u, borradores, servidas, bloques.length])
+    if (!cerrada) guardarAvance(idLocal, { i, comprobado, segundos, u, borradores, servidas, n: bloques.length, en: Date.now() })
+  }, [idLocal, i, comprobado, segundos, cerrada, u, borradores, servidas, bloques.length])
 
   // La pregunta de la idea se sirve al verla, una sola vez aunque vuelvas a ella (p_predicha se apunta al servirla).
   useEffect(() => {
     const p = b.pregunta
-    if (pantalla !== 'idea' || !p || comprobado[b.clave] || servidasYa.current.has(p.pregunta_id)) return
+    // Las preguntas de un documento no son de un plan: no se sirven ni se apuesta su p_predicha (ADR-0024).
+    if (esDoc || pantalla !== 'idea' || !p || comprobado[b.clave] || servidasYa.current.has(p.pregunta_id)) return
     servidasYa.current.add(p.pregunta_id)
     setServidas((s) => [...s, p.pregunta_id])
     pedir(`/api/tutor/servir/${p.pregunta_id}`, { method: 'POST' }).catch(() => undefined)
-  }, [pantalla, b.clave, b.pregunta, comprobado])
+  }, [esDoc, pantalla, b.clave, b.pregunta, comprobado])
 
   // Al acabar (o saltar) la comprobación, el foco va al botón de seguir.
   const notaVista = useRef<{ clave: string; nota?: string }>({ clave: b.clave, nota: comprobado[b.clave] })
@@ -960,7 +991,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
         else ir(1)
       } else if (k === 'ArrowLeft') ir(-1)
       else if (k === 'g' && hayGlosario) setGlosario((g) => !g)
-      else if (k === 'm') setVerMapa((v) => !v)
+      else if (k === 'm' && !esDoc) setVerMapa((v) => !v)
       else if (k === 'a') setAbrirAyuda((x) => x + 1)
       else if (k === 'n' || k === 'N') alternarDudaActiva()
       else if (k === 'p' || k === 'P') void lectura.alternar()
@@ -991,7 +1022,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
         return
       }
     }
-    guardarAvance(mid, null)
+    guardarAvance(idLocal, null)
     setCerrada(true)
   }
 
@@ -1042,7 +1073,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   return (
     <MarcoFoco
       titulo={tituloFoco}
-      placa={leccion.leccion_clave}
+      placa={esDoc ? null : leccion.leccion_clave}
       leccion={leccion.leccion_clave}
       alSalir={salirFoco}
       teclas={teclas}
@@ -1101,9 +1132,11 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               {lectura.leyendo ? t('foco.pararLectura') : t('foco.leer')}
             </button>
           )}
-          <button className="foco-boton" aria-pressed={verMapa} onClick={() => { setVerMapa(!verMapa); setGlosario(false) }} title={t('foco.miMapaTitulo')}>
-            {t('foco.miMapa')}{mapa?.nodos.length ? ` · ${mapa.nodos.length}` : ''}
-          </button>
+          {!esDoc && (
+            <button className="foco-boton" aria-pressed={verMapa} onClick={() => { setVerMapa(!verMapa); setGlosario(false) }} title={t('foco.miMapaTitulo')}>
+              {t('foco.miMapa')}{mapa?.nodos.length ? ` · ${mapa.nodos.length}` : ''}
+            </button>
+          )}
           {leccion.plan_id != null && !cerrada && !calentando && (
             <button className="foco-boton" onClick={() => setReexplicando(true)} title={t('foco.reexplicarTitulo')}>
               {t('foco.reexplicar')}
@@ -1279,8 +1312,12 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
                       <dd>{t('foco.terminos')}</dd>
                     </>
                   )}
-                  <dt>M</dt>
-                  <dd>{t('foco.tuMapa')}</dd>
+                  {!esDoc && (
+                    <>
+                      <dt>M</dt>
+                      <dd>{t('foco.tuMapa')}</dd>
+                    </>
+                  )}
                   <dt>?</dt>
                   <dd>{t('foco.k.lista')}</dd>
                   <dt>Esc</dt>
@@ -1292,10 +1329,11 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               <Companera
                 key={b.clave}
                 mid={mid}
+                rutaParrafo={esDoc ? `/api/foco/documento/${versionDoc}/parrafo` : undefined}
                 claveBloque={b.clave}
                 parrafo={lista[u] ?? null}
                 estrecho
-                alPalabras={(ps) => anadirAlMapa(ps)}
+                alPalabras={esDoc ? undefined : (ps) => anadirAlMapa(ps)}
                 enMapa={mapa?.nodos.map((n) => n.texto) ?? []}
                 abrir={abrirAyuda}
                 desplazadoHace={() => Date.now() - ultimoScroll.current}
@@ -1505,7 +1543,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               </span>
             )}
             <AsaAncho ancho={ancho} alCambiar={cambiarAncho} papel={papel} />
-            {seleccion && (
+            {seleccion && !esDoc && (
               <button
                 className="al-mapa"
                 style={{ left: aCss(seleccion.x), top: aCss(seleccion.y) }}
@@ -1525,10 +1563,11 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               <Companera
                 key={b.clave}
                 mid={mid}
+                rutaParrafo={esDoc ? `/api/foco/documento/${versionDoc}/parrafo` : undefined}
                 claveBloque={b.clave}
                 parrafo={lista[u] ?? null}
                 estrecho={false}
-                alPalabras={(ps) => anadirAlMapa(ps)}
+                alPalabras={esDoc ? undefined : (ps) => anadirAlMapa(ps)}
                 enMapa={mapa?.nodos.map((n) => n.texto) ?? []}
                 abrir={abrirAyuda}
                 desplazadoHace={() => Date.now() - ultimoScroll.current}
@@ -1558,12 +1597,28 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               valor={borradores[b.clave]?.respuesta ?? ''}
               confianza={borradores[b.clave]?.confianza ?? null}
               dictar={dictar}
+              documento={esDoc ? versionDoc : undefined}
               alCambiar={(x) => setBorradores((bs) => ({ ...bs, [b.clave]: x }))}
               alAcabar={(n) => {
                 setComprobado((c) => ({ ...c, [b.clave]: n }))
                 setBorradores((bs) => Object.fromEntries(Object.entries(bs).filter(([k]) => k !== b.clave)))
               }}
             />
+          )}
+          {esDoc && !b.pregunta && leccion.preparando && (
+            <p className="nota" role="status">
+              {t('foco.doc.preparando')}
+            </p>
+          )}
+          {esDoc && !b.pregunta && !leccion.preparando && leccion.error_preguntas && (
+            <p className="nota" role="status">
+              {t('foco.doc.errorPreguntas')}{' '}
+              {alReintentarPreguntas && (
+                <button className="boton-mini" onClick={alReintentarPreguntas}>
+                  {t('foco.doc.reintentar')}
+                </button>
+              )}
+            </p>
           )}
           {b.pregunta && comprobado[b.clave] && (
             <p className={`foco-hecho nota-${comprobado[b.clave]}`}>{t('foco.comprobada', { nota: nombreNota(comprobado[b.clave]) })}</p>
@@ -1695,7 +1750,72 @@ export const saludo = () => {
 
 // «Hoy»: tus cifras, tu día y la lección de hoy (el tutor que te guía está en PanelGuia).
 // vista «foco»: su propia entrada en la barra lateral, con todas las lecciones para elegir.
-export default function PanelTutor({ irA, vista = 'hoy' }: { irA: (m: IdModo) => void; vista?: 'hoy' | 'foco' }) {
+// Un documento cualquiera en modo foco (ADR-0024), sin pasar por Hoy ni por los planes: #/foco/doc/<versión>. Pide el
+// documento como una lección (cada apartado, una idea con su texto tal cual) y, mientras se preparan sus preguntas, lo vuelve
+// a pedir cada pocos segundos: la lección se actualiza sin cerrar la que estás leyendo.
+const ESPERA_PREGUNTAS_MS = 4000
+
+function PanelDocumento({ versionId, idea, irA }: { versionId: number; idea: number | null; irA: (m: IdModo) => void }) {
+  usarIdioma()
+  const [leccion, setLeccion] = useState<Leccion | null>(null)
+  const [fallo, setFallo] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
+  const [inicial] = useState(() => aplicarIdea(leerAvance(claveLocalDocumento(versionId)), idea))
+
+  useEffect(() => {
+    let vivo = true
+    let espera = 0
+    const cargar = async () => {
+      try {
+        const l = await cargarDocumento(versionId)
+        if (!vivo) return
+        setLeccion(l)
+        setFallo(null)
+        if (l.preparando) espera = window.setTimeout(() => void cargar(), ESPERA_PREGUNTAS_MS)
+      } catch (e) {
+        if (vivo) setFallo(t('foco.doc.noAbrir', { motivo: mensajeDe(e) }))
+      }
+    }
+    void cargar()
+    return () => {
+      vivo = false
+      window.clearTimeout(espera)
+    }
+  }, [versionId, intento])
+
+  if (!leccion) return <Cargando texto={t('foco.doc.cargando')} error={fallo} reintentar={() => setIntento((x) => x + 1)} />
+  return (
+    <FocoLeccion
+      key={versionId}
+      leccion={leccion}
+      repasos={0}
+      inicial={inicial}
+      irA={irA}
+      alSalir={() => undefined}
+      alReintentarPreguntas={() =>
+        void pedir(`/api/foco/documento/${versionId}/preguntas`, { method: 'POST' })
+          .then(() => setIntento((x) => x + 1))
+          .catch((e) => setFallo(t('foco.doc.noAbrir', { motivo: mensajeDe(e) })))
+      }
+    />
+  )
+}
+
+export default function PanelTutor(props: { irA: (m: IdModo) => void; vista?: 'hoy' | 'foco' }) {
+  // En la vista foco, #/foco/doc/<versión> abre un documento; el hash cambia al llegar desde el chat o Tus fuentes.
+  const lee = () => (props.vista === 'foco' ? leerRutaDocumento(window.location.hash) : null)
+  const [doc, setDoc] = useState(lee)
+  useEffect(() => {
+    const al = () => setDoc(lee())
+    window.addEventListener('hashchange', al)
+    return () => window.removeEventListener('hashchange', al)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.vista])
+  if (doc) return <PanelDocumento key={doc.version_id} versionId={doc.version_id} idea={doc.idea} irA={props.irA} />
+  return <PanelTutorHoy {...props} />
+}
+
+function PanelTutorHoy({ irA, vista = 'hoy' }: { irA: (m: IdModo) => void; vista?: 'hoy' | 'foco' }) {
   usarIdioma() // los textos siguen al idioma
   const [hoy, setHoy] = useState<Hoy | null>(null)
   const indiceHoy = usarIndice(hoy?.plan_id)

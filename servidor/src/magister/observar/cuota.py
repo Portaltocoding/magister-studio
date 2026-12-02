@@ -33,7 +33,13 @@ MISMA_VENTANA_S = 600
 # Los prompts que gasta preparar una lección (apuntes, sus jueces y sus preguntas). Diapositivas y guion van aparte.
 PROMPTS_MATERIAL = ("apuntes_contrato", "apuntes_bloque", "apuntes_refinar", "preguntas", "preguntas_test", "priming",
                     "conceptos", "juez_tono", "juez_completitud")
+PROMPTS_DOCUMENTO = ("documento_apuntes", "documento_fichas", "documento_diapositivas")
 MINUTOS_GUION = 6
+# Una muestra dice cuánto sube la barra por dólar de Magister. La ventana de la suscripción es compartida: si mientras
+# tanto usas Claude fuera de Magister (Claude Code, la web), la barra sube con céntimos de Magister y la muestra se
+# dispara (se vio «+2161 %» para un documento). Más de esto por dólar (una ventana entera por 10 céntimos) no es
+# Magister: la muestra no se guarda, y las que ya se guardaron así no cuentan.
+MAX_FRACCION_POR_DOLAR = 10.0
 
 
 # ===== Puro: calibración =====
@@ -57,7 +63,9 @@ def actualizar(estado: dict, limites: dict | None, coste: float) -> dict:
             if uso < previo["uso"]:
                 continue  # una lectura vieja que llega tarde (dos llamadas a la vez): no hace retroceder la barra
             if uso > previo["uso"] and e["pendiente"][v] > 0:
-                e["muestras"][v] = (e["muestras"][v] + [(uso - previo["uso"]) / e["pendiente"][v]])[-MUESTRAS:]
+                muestra = (uso - previo["uso"]) / e["pendiente"][v]
+                if muestra <= MAX_FRACCION_POR_DOLAR:
+                    e["muestras"][v] = (e["muestras"][v] + [muestra])[-MUESTRAS:]
                 e["pendiente"][v] = 0.0
             # Si no se movió (la barra sube de 1 en 1 %), se sigue acumulando el coste hasta que se mueva.
         else:
@@ -68,7 +76,7 @@ def actualizar(estado: dict, limites: dict | None, coste: float) -> dict:
 
 def fraccion_por_coste(estado: dict, ventana: str) -> float | None:
     """Cuánto sube la barra (0 a 1) por cada unidad de coste, según las muestras; None si aún no hay bastantes."""
-    m = (estado.get("muestras") or {}).get(ventana) or []
+    m = [x for x in (estado.get("muestras") or {}).get(ventana) or [] if x <= MAX_FRACCION_POR_DOLAR]
     return statistics.median(m) if len(m) >= MINIMO_MUESTRAS else None
 
 
@@ -129,6 +137,9 @@ async def coste_de(accion: str, minutos: int | None = None, lecciones: int | Non
         return await _coste_medio(("diapositivas",))
     if accion == "material":
         return await _coste_material_por_leccion()
+    # Un documento que se pide en el chat (PDF de apuntes, fichas o diapositivas): una llamada al modelo que escribe todo.
+    if accion == "documento":
+        return await _coste_medio(PROMPTS_DOCUMENTO) or 0.06
     if accion == "mensaje":
         return await _coste_medio(("conversar", "responder"))
     # Proyectos: el roadmap entero (más el dibujo de la arquitectura) y detallar un nivel. Mientras no haya llamadas

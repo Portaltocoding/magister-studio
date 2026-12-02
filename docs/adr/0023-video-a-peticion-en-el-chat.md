@@ -1,0 +1,14 @@
+# ADR-0023. Un vídeo a petición en el chat de Estudio libre
+
+**Estado:** aceptada. **Fecha:** 2026-11-27. Amplía ADR-0022 (documentos a petición en el chat) con un cuarto tipo.
+
+**Contexto.** Los vídeos animados (`GuionGrafico`, reproductor de escena de la web) solo salían de una lección de un plan. El dueño quiere adjuntar un guion en Markdown (por ejemplo, el paso a paso de un proyecto) y decir «haz un vídeo de esto» en el chat, como ya hace con «dame el PDF» o «las fichas».
+
+**Decisión.**
+
+1. **`video` es un tipo más de documento del chat.** La detección sigue siendo sin modelo (`flujo/documentos.py`): «vídeo» es un objeto de pedir como «fichas» o «diapositivas» (mismos verbos fuertes y flojos, mismo cuidado con «un resumen del vídeo» o «quiero entender el vídeo», que no piden nada). Si la frase nombra varios objetos, vale el primero que de verdad se pide («hazme un vídeo de las diapositivas» es un vídeo). «Vídeo» entra en las respuestas rápidas de lo ambiguo.
+2. **Mismo guion que el de una lección, otra entrada.** El trabajo `documento_chat` con tipo `video` reutiliza `material/guion_grafico.py` entero: el prompt `guion_grafico` (catálogo de escenas), el esquema `GuionGraficoModelo`, sus `reglas` y `montar`, y la salida por `estructurar`. Lo que cambia es el material: en vez de los apuntes de una lección, el contexto del chat de ADR-0022 (adjuntos marcados como externos, conversación, petición), y un prompt corto detrás, `documento_video`, que dice que el material no es una lección y que **si lo adjuntado ya es un guion, el vídeo sigue su estructura y su orden** sin reinventar el contenido. Duración: 5 minutos, o los que pida el alumno («de 3 minutos»), entre 2 y 10. A diferencia del vídeo de lección, no hay guion narrado de repuesto: si el modelo no da un guion válido, el documento falla y se puede volver a pedir.
+3. **Dónde vive.** El guion se guarda en `<MAGISTER_SALIDAS>/chat/<id>/guion.json` y se sirve por la ruta de ficheros de documentos con la clave `json` (`application/json`, sin descarga). `documentos_chat.tipo` admite `video` (migración `e4a8c1d6b7f3`, solo la restricción). Corre como tarea `explicar` (lleva datos del alumno), con el plazo de `guion_grafico`.
+4. **Web.** La burbuja del documento (y «Documentos del chat» en Mis notas) enseña «▶ Ver vídeo», que va a `#/video/chat/<id>`. El panel de Vídeos, si la ruta es esa, carga el documento y su guion y los pinta con el mismo `ReproductorEscena`, sin plan ni lección, con un botón para volver a la conversación.
+
+**Consecuencias.** Un vídeo cuesta una llamada larga al modelo (la de `guion_grafico`, sin pintar con Chromium). No hay MP4 de estos vídeos: la exportación (`api/rutas_video.py`) sigue ligada a una lección. Un mensaje con «vídeo» tras un verbo de pedir ya no llega al tutor. Las dependencias entre módulos no cambian (`material` ya importa de sí mismo y de `cerebro`). Antes de reiniciar la API: `alembic upgrade head`.

@@ -77,6 +77,15 @@ class Ajustes(BaseSettings):
     umbral_reranker: float = 1.5
     # Una cita sin palabras en común con el fragmento (otro idioma) vale si la similitud de e5 llega a esto (ADR-0018).
     umbral_cita_semantica: float = 0.85
+    # Un documento adjuntado al chat que, junto con los demás, no pasa de tantos caracteres (unas 3.000 palabras) se lee
+    # entero en vez de 8 fragmentos (MAGISTER_ADJUNTO_COMPLETO_MAX; 0 lo apaga). Con más, sigue la búsqueda de fragmentos.
+    adjunto_completo_max: int = 12000
+    # Lo mismo para generar un documento desde el chat (PDF, fichas, diapositivas), que tiene más margen que un turno.
+    documento_contexto_max: int = 30000
+    # Modo foco sobre un documento (ADR-0024): sin encabezados se corta en trozos de tantos caracteres (una página) y solo las
+    # primeras tantas ideas llevan pregunta (MAGISTER_FOCO_PAGINA, MAGISTER_FOCO_PREGUNTAS_MAX).
+    foco_pagina: int = 3500
+    foco_preguntas_max: int = 40
     procesar_fondo: bool = True  # la API procesa las versiones recibidas y pendientes en segundo plano
 
     # Material (Parte IV)

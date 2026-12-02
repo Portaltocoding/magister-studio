@@ -10,3 +10,5 @@ from magister.datos import agenda  # noqa: F401,E402
 from magister.datos import notas  # noqa: F401,E402
 from magister.datos import proyectos  # noqa: F401,E402
 from magister.datos import asesor  # noqa: F401,E402
+from magister.datos import documentos_chat  # noqa: F401,E402
+from magister.datos import preguntas_documento  # noqa: F401,E402

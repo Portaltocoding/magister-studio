@@ -117,8 +117,10 @@ def svg_en_linea(markdown: str) -> str:
     return _SVG.sub(figura, markdown)
 
 
-async def pintar(markdown: str, plan_id: int, clave: str, nombre: str = "apuntes", estilo: str = "libro") -> Render:
-    carpeta = carpeta_salidas(plan_id, clave)
+async def pintar(markdown: str, plan_id: int | None, clave: str, nombre: str = "apuntes", estilo: str = "libro",
+                 carpeta: Path | None = None) -> Render:
+    """`carpeta`, si se da, es donde caen los ficheros (los documentos del chat); si no, la de la lección."""
+    carpeta = carpeta if carpeta is not None else carpeta_salidas(plan_id, clave)
     trabajo = carpeta / f".{nombre}"
     trabajo.mkdir(exist_ok=True)
     pdf = carpeta / f"{nombre}.pdf"

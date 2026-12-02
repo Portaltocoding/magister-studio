@@ -62,7 +62,9 @@ async def encolar(tipo: str, plan_id: int | None, leccion_clave: str | None, par
 # Pasan delante de los largos (preparar una lección, 5-20 min; el roadmap de un proyecto con research) y, con varios
 # trabajadores, los largos ocupan como mucho `a_la_vez - 1` huecos: siempre queda uno para un corto. Los largos no se
 # mueren de hambre: los cortos acaban en segundos y solo llegan cuando los pides.
-CORTOS = ("incorporar", "video_mp4", "proyecto_nivel", "juez_online", "repintar")
+# El documento que se pide en el chat (PDF, fichas, diapositivas: una llamada al modelo y pintar) también pasa delante: el
+# alumno está mirando la burbuja y no debe esperar a una lección de 20 minutos.
+CORTOS = ("incorporar", "video_mp4", "proyecto_nivel", "juez_online", "repintar", "documento_chat", "preguntas_documento")
 SOLO_APUNTES = ["apuntes", "preguntas"]  # un trabajo de material con alguno de estos es largo
 # La llave del candado de Postgres que pone en fila las reservas (un número cualquiera, fijo).
 CANDADO_COGER = 2026111901

@@ -4,16 +4,16 @@ consulta. Como segunda puerta de «hay fuentes», corre solo cuando el coseno no
 Recibe `texto` (sin el encabezado contextual) para no empujar hacia el sesgo de cabecera.
 """
 
-import threading
 from dataclasses import replace
 
 from magister.cerebro.contratos import Recuperado
 from magister.config import ajustes
+from magister.fuentes.embeber import candado_carga as _candado
 
 # Ahora también es la segunda puerta de «hay fuentes» (ADR-0018): se carga una vez aunque lo pidan a la vez el
-# calentamiento del arranque y la primera búsqueda.
+# calentamiento del arranque y la primera búsqueda. El candado es el de embeber: e5, el tokenizador y este modelo no
+# se cargan a la vez (transformers a medias desde dos hilos falla).
 _modelos: dict[str, object] = {}
-_candado = threading.Lock()
 
 
 def _modelo(nombre: str):

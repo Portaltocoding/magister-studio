@@ -291,6 +291,30 @@ class BuscadorHibrido:
             salida.append(ResumenVersion(vid, titulo, rutas[:max_secciones]))
         return salida
 
+    async def fragmentos_completos(self, version_ids: list[int], max_caracteres: int) -> list[Recuperado] | None:
+        """Todos los fragmentos (en el orden del documento) de unos documentos cortos: si el texto de todas las versiones
+        suma `max_caracteres` o menos y cada una tiene sus fragmentos listos con la configuración activa. Si no, None.
+        Siguen siendo fragmentos con su id y su rango (citas y regla 2 intactas); solo que el documento va entero."""
+        if not version_ids or max_caracteres <= 0:
+            return None
+        ids = list(dict.fromkeys(version_ids))
+        async with nueva_sesion() as s:
+            largos = dict((await s.execute(text("select id, length(texto) from versiones where id = any(:ids)"),
+                                           {"ids": ids})).all())
+        if set(largos) != set(ids) or sum(int(n or 0) for n in largos.values()) > max_caracteres:
+            return None
+        config_id, _ = await _config(None)
+        sql = text("select f.id, f.version_id from fragmentos f join versiones v on v.id = f.version_id "
+                   "where f.version_id = any(:ids) and f.config_id = :c and v.estado = 'lista' order by f.version_id, f.orden")
+        async with nueva_sesion() as s:
+            filas = (await s.execute(sql, {"ids": ids, "c": config_id})).all()
+        por_v: dict[int, list[int]] = {}
+        for fid, vid in filas:
+            por_v.setdefault(int(vid), []).append(int(fid))
+        if any(v not in por_v for v in ids):
+            return None  # una aún se está indexando: se sigue con la búsqueda de siempre
+        return await hidratar([(fid, 1.0) for v in ids for fid in por_v[v]])
+
     async def primeros_fragmentos(self, version_ids: list[int], por_version: int = 3) -> list[Recuperado]:
         """Los primeros fragmentos (por orden en el documento) de cada versión, con la configuración activa: para cuando
         el mensaje no dice qué buscar («haz un roadmap de esto»)."""

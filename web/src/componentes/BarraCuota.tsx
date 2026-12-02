@@ -28,6 +28,8 @@ export type Accion =
   | { accion: 'mensaje' }
   | { accion: 'proyecto' }
   | { accion: 'nivel' }
+  // Un documento que se pide en el chat (PDF de apuntes, fichas o diapositivas): una llamada que lo escribe todo.
+  | { accion: 'documento' }
   | { accion: 'plan' }
   // Buscar fuentes para una lección: dos llamadas (las consultas y el juez que lee lo encontrado); con `lecciones`, para
   // varias (aceptar un plan y buscar fuentes).

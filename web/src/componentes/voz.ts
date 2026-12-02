@@ -138,9 +138,9 @@ export function guardarAjustesVoz(a: AjustesVoz) {
 export function vocesEspanol(): SpeechSynthesisVoice[] {
   return delIdioma(window.speechSynthesis?.getVoices() ?? [], 'es')
 }
-// La voz del navegador del idioma de ahora (en español, la de siempre).
-export function vozElegida(): SpeechSynthesisVoice | null {
-  return elegirVozNavegador(window.speechSynthesis?.getVoices() ?? [], leerAjustesVoz().voz, idiomaActual())
+// La voz del navegador del idioma de ahora (en español, la de siempre), o la del idioma que se pida (un vídeo).
+export function vozElegida(idioma: Idioma = idiomaActual()): SpeechSynthesisVoice | null {
+  return elegirVozNavegador(window.speechSynthesis?.getVoices() ?? [], leerAjustesVoz().voz, idioma)
 }
 
 // Las voces naturales de Magister (Piper, en el servidor): suenan mucho mejor que las de Windows y no salen del equipo.
@@ -163,9 +163,9 @@ export const vocesMagisterListas: Promise<VozMagister[]> =
         })
     : Promise.resolve([])
 
-// La voz de Magister con la que se habla ahora, o null si toca la del navegador.
-export function vozMagister(): string | null {
-  return elegirVozMagister(vocesMagister, leerAjustesVoz().voz, idiomaActual())
+// La voz de Magister con la que se habla ahora (o en el idioma que se pida), o null si toca la del navegador.
+export function vozMagister(idioma: Idioma = idiomaActual()): string | null {
+  return elegirVozMagister(vocesMagister, leerAjustesVoz().voz, idioma)
 }
 
 // El audio (WAV) de una frase con una voz de Magister, o null si el servidor no puede. Es la misma petición para la
@@ -243,6 +243,11 @@ export class Locutor {
   reciente = ''
   actual = ''
   alFrase: ((f: string) => void) | null = null
+  // Sin idioma, habla en el de la app; un vídeo le da el de su narración.
+  private readonly idioma: Idioma | undefined
+  constructor(idioma?: Idioma) {
+    this.idioma = idioma
+  }
 
   // Texto acumulado de una respuesta que va llegando: dice las frases ya completas que aún no ha dicho.
   empujar(acumulado: string, terminado = false) {
@@ -350,8 +355,9 @@ export class Locutor {
 
   private conNavegador(frase: string, vez: number) {
     const u = new SpeechSynthesisUtterance(pronunciar(frase))
-    u.lang = LENGUA[idiomaActual()]
-    const voz = vozElegida()
+    const idioma = this.idioma ?? idiomaActual()
+    u.lang = LENGUA[idioma]
+    const voz = vozElegida(idioma)
     if (voz) u.voice = voz
     u.rate = leerAjustesVoz().velocidad
     const sigue = () => {
@@ -403,7 +409,7 @@ export class Locutor {
       this.alFrase?.(frase)
     }
     const vez = ++this.vez
-    const magister = vozMagister()
+    const magister = vozMagister(this.idioma ?? idiomaActual())
     if (magister) this.conMagister(frase, magister, vez)
     else this.conNavegador(frase, vez)
   }

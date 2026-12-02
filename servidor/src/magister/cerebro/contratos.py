@@ -132,6 +132,10 @@ class Buscador(Protocol):
 
     async def primeros_fragmentos(self, version_ids: list[int], por_version: int = 3) -> list[Recuperado]: ...
 
+    # Los documentos cortos se leen enteros: todos sus fragmentos, en el orden del documento, si entre todos no pasan de
+    # `max_caracteres` y están listos; si no, None (y se sigue con los fragmentos de siempre).
+    async def fragmentos_completos(self, version_ids: list[int], max_caracteres: int) -> list[Recuperado] | None: ...
+
 
 class BuscadorFalso:
     """Devuelve siempre los mismos tres fragmentos, con rangos 1, 2 y 3."""
@@ -168,6 +172,14 @@ class BuscadorFalso:
     async def primeros_fragmentos(self, version_ids, por_version=3) -> list[Recuperado]:
         self.pedidos.append(("primeros", list(version_ids)))
         return self._trozos(version_ids, por_version)
+
+    async def fragmentos_completos(self, version_ids, max_caracteres) -> list[Recuperado] | None:
+        self.pedidos.append(("completos", list(version_ids)))
+        if not version_ids or any(v not in self.documentos for v in version_ids):
+            return None
+        if sum(len(t) for v in version_ids for t in self.documentos[v][2]) > max_caracteres:
+            return None
+        return self._trozos(version_ids, 10_000)
 
     def _trozos(self, version_ids, por_version) -> list[Recuperado]:
         salida: list[Recuperado] = []

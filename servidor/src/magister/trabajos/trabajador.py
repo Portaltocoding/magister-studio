@@ -84,6 +84,14 @@ async def ejecutar_uno(quien: str) -> bool:
             from magister.trabajos.material import repintar
 
             await repintar(t.id, t.parametros)
+        elif t.tipo == "documento_chat":
+            from magister.trabajos.documento_chat import ejecutar as ejecutar_documento
+
+            await ejecutar_documento(t.id, t.parametros)
+        elif t.tipo == "preguntas_documento":
+            from magister.trabajos.preguntas_documento import ejecutar as ejecutar_preguntas_documento
+
+            await ejecutar_preguntas_documento(t.id, t.parametros)
         elif t.tipo == "incorporar":
             from magister.trabajos.incorporar import ejecutar as ejecutar_incorporar
 

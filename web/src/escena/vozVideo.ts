@@ -5,7 +5,8 @@
 // lo que falte va con la estimación y la voz del navegador, como antes.
 import { pedirVozMagister, pronunciar, vocesMagister, vocesMagisterListas, vozMagister } from '../componentes/voz.ts'
 import { duracionWav, enParalelo } from './medir.ts'
-import { trozos, type GuionGrafico } from './tipos.ts'
+import { idiomaDelGuion, trozos, type GuionGrafico } from './tipos.ts'
+import { idiomaActual } from '../i18n/i18n.ts'
 import { conAudio, conFuentes, estadoInicial, sinMagister, type AudioMedido, type EstadoVoz } from './vozPorTramos.ts'
 
 // Piper dice una frase cada vez (el servidor las pone en fila): con tres pedidas a la vez siempre tiene la siguiente.
@@ -74,7 +75,7 @@ export function prepararVoz(
     alCambio(estado)
   }
   void esperarFuentes(g).then(() => cambiar(conFuentes))
-  void preparar(estado.unicos, signal, cambiar, urls, () => soltado)
+  void preparar(estado.unicos, signal, cambiar, urls, () => soltado, idiomaDelGuion(g, idiomaActual()))
   return { liberar }
 }
 
@@ -84,9 +85,10 @@ async function preparar(
   cambiar: (f: (e: EstadoVoz) => EstadoVoz) => void,
   urls: string[],
   soltado: () => boolean,
+  idioma: 'es' | 'en',
 ): Promise<void> {
   await Promise.race([vocesMagisterListas, espera(5000)])
-  const voz = vozMagister()
+  const voz = vozMagister(idioma) // la voz del idioma de la narración, no la de la app
   if (!voz) return cambiar((e) => sinMagister(e, vocesMagister.length ? 'elegida' : 'sin_piper'))
   // Cancelado mientras se esperaba a las voces (en desarrollo, React monta dos veces): no se sintetiza nada.
   if (signal.aborted) return cambiar((e) => sinMagister(e, 'cancelado'))

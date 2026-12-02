@@ -16,14 +16,16 @@ DIMENSION = 384
 
 # Cargar e5 lleva unos 20 s. Con un candado se carga una sola vez aunque lo pidan a la vez el calentamiento del
 # arranque y la primera búsqueda (sin él se cargaba dos veces en paralelo y la búsqueda tardaba hasta 38 s).
+# El mismo candado lo usan el tokenizador y el reranker: transformers importado a la vez desde dos hilos se queda a
+# medias y falla con «cannot import name AutoTokenizer».
 _modelos: dict[str, object] = {}
-_candado_modelo = threading.Lock()
+candado_carga = threading.Lock()
 
 
 def _modelo(nombre: str):
     if (m := _modelos.get(nombre)) is not None:
         return m
-    with _candado_modelo:
+    with candado_carga:
         if nombre not in _modelos:
             from sentence_transformers import SentenceTransformer
 
@@ -38,9 +40,10 @@ def modelo_listo(nombre: str | None = None) -> bool:
 
 @cache
 def _tokenizador(nombre: str):
-    from transformers import AutoTokenizer
+    with candado_carga:
+        from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(nombre)
+        return AutoTokenizer.from_pretrained(nombre)
 
 
 def contar_tokens(texto: str, modelo: str | None = None) -> int:
