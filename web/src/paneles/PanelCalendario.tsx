@@ -12,7 +12,9 @@ import {
   type ResumenPlan,
   type SesionVista,
 } from '../api.ts'
+import AbrirDocumento from '../componentes/AbrirDocumento.tsx'
 import { agruparPorTema, alternarTema, colorDeTema, nombreCorto } from '../componentes/colorTema.ts'
+import { rutaFocoDocumento } from '../componentes/retomar.ts'
 import { localeActual, numero, pluralT } from '../componentes/formato.ts'
 import { idiomaActual, t, type Clave } from '../i18n/i18n.ts'
 import { usarIdioma } from '../i18n/usarIdioma.ts'
@@ -29,6 +31,10 @@ interface Evento {
   notas: string | null
   hecho: boolean
   tema_id?: number | null
+  // Una lectura repartida (ADR-0026): su documento, la versión que abrir y si ya se puede estudiar en modo foco.
+  documento_id?: number | null
+  version_id?: number | null
+  leible?: boolean
 }
 
 // Lo del plan de un día (sesiones y exámenes), para juntarlo por tema.
@@ -252,9 +258,18 @@ export default function PanelCalendario() {
                   {lista.slice(0, 3).map((e) => (
                     <span
                       key={e.id}
-                      className={`pastilla pastilla-${e.tipo} ${e.hecho ? 'pastilla-hecha' : ''}`}
+                      className={`pastilla pastilla-${e.tipo} ${e.hecho ? 'pastilla-hecha' : ''} ${e.leible && e.version_id != null ? 'pastilla-abrible' : ''}`}
                       style={colorDe(e.tema_id)?.estilo}
                       title={e.tema_id != null ? `${e.titulo} · ${nombreTema(e.tema_id)}` : e.titulo}
+                      // Una lectura ya leída se abre en modo foco, como una sesión del plan lleva a su lección.
+                      onClick={
+                        e.leible && e.version_id != null
+                          ? (ev) => {
+                              ev.stopPropagation()
+                              window.location.hash = rutaFocoDocumento(e.version_id as number)
+                            }
+                          : undefined
+                      }
                     >
                       {e.tema_id != null && <span className="punto-tema" aria-hidden="true" />}
                       {e.hora ? `${e.hora} ` : ''}
@@ -329,6 +344,7 @@ export default function PanelCalendario() {
                     </span>
                     {e.notas && <p className="nota">{e.notas}</p>}
                     <span className="acciones">
+                      <AbrirDocumento versionId={e.version_id ?? null} leible={!!e.leible} titulo={e.titulo} />
                       <button
                         className="boton-mini"
                         onClick={() => {

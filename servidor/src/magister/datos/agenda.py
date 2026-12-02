@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, time
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, Index, String, Text, Time, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, ForeignKey, Index, String, Text, Time, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from magister.datos.modelos import Base, Fecha
@@ -26,4 +26,6 @@ class Evento(Base):
     notas: Mapped[str | None] = mapped_column(Text)
     hecho: Mapped[bool] = mapped_column(Boolean, server_default="false")
     tema_id: Mapped[int | None] = mapped_column(BigInteger)
+    # El documento de una lectura repartida (ADR-0026): el calendario lo abre. Lo que apuntas tú no lleva.
+    documento_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("documentos.id", ondelete="SET NULL"))
     creado_en: Mapped[datetime] = mapped_column(Fecha, server_default=func.now())

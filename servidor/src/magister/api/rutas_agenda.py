@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magister.datos.agenda import Evento
 from magister.datos.sesion import sesion_por_peticion
+from magister.datos.temas import ultimas_versiones
 
 rutas = APIRouter(prefix="/api")
 
@@ -36,9 +37,17 @@ class EventoCambio(BaseModel):
     hecho: bool | None = None
 
 
-def _salida(e: Evento) -> dict:
+def _salida(e: Evento, versiones: dict[int, tuple[int, str]] | None = None) -> dict:
+    # Una lectura repartida lleva su documento (ADR-0026): la versión que abrir y si ya se puede estudiar en modo foco.
+    vid, estado = (versiones or {}).get(e.documento_id, (None, None)) if e.documento_id else (None, None)
     return {"id": e.id, "fecha": e.fecha.isoformat(), "hora": e.hora.strftime("%H:%M") if e.hora else None,
-            "titulo": e.titulo, "tipo": e.tipo, "quien": e.quien, "notas": e.notas, "hecho": e.hecho, "tema_id": e.tema_id}
+            "titulo": e.titulo, "tipo": e.tipo, "quien": e.quien, "notas": e.notas, "hecho": e.hecho, "tema_id": e.tema_id,
+            "documento_id": e.documento_id, "version_id": vid, "leible": estado == "lista"}
+
+
+async def _con_documentos(s: AsyncSession, filas: list[Evento]) -> list[dict]:
+    versiones = await ultimas_versiones(s, [e.documento_id for e in filas if e.documento_id])
+    return [_salida(e, versiones) for e in filas]
 
 
 @rutas.get("/eventos")
@@ -47,7 +56,7 @@ async def listar(desde: date | None = None, hasta: date | None = None, s: AsyncS
     fin = hasta or inicio + timedelta(days=62)
     filas = (await s.scalars(select(Evento).where(Evento.fecha >= inicio, Evento.fecha <= fin)
                              .order_by(Evento.fecha, Evento.hora.nulls_last(), Evento.id))).all()
-    return [_salida(e) for e in filas]
+    return await _con_documentos(s, list(filas))
 
 
 @rutas.get("/eventos/pendientes")
@@ -55,7 +64,7 @@ async def pendientes(s: AsyncSession = Depends(sesion_por_peticion)) -> list[dic
     """Deberes y exámenes sin hacer, de los atrasados a los próximos."""
     filas = (await s.scalars(select(Evento).where(Evento.hecho.is_(False), Evento.tipo.in_(("deber", "examen")))
                              .order_by(Evento.fecha, Evento.hora.nulls_last()).limit(30))).all()
-    return [_salida(e) for e in filas]
+    return await _con_documentos(s, list(filas))
 
 
 @rutas.post("/eventos", status_code=201)
@@ -76,7 +85,7 @@ async def cambiar(eid: int, cuerpo: EventoCambio, s: AsyncSession = Depends(sesi
         setattr(e, k, v)
     await s.commit()
     await s.refresh(e)
-    return _salida(e)
+    return (await _con_documentos(s, [e]))[0]  # marcar una lectura como hecha no le quita su botón «Leer»
 
 
 @rutas.delete("/eventos/{eid}", status_code=204)

@@ -38,3 +38,13 @@
 .temas-chat-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .temas-chat-lista li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .temas-chat-lista li > span { overflow-wrap: anywhere; }
+
+/* Biblioteca › Temas y las lecturas del calendario que se abren (ADR-0026). */
+.abrir-documento { display: inline-flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.temas-panel .tema-bloque { border-top: 1px solid var(--borde, rgba(127, 127, 127, 0.25)); padding: 0.6rem 0; }
+.temas-panel .tema-bloque > summary { cursor: pointer; padding: 0.2rem 0; }
+.temas-panel .tema-proxima { margin: 0.3rem 0 0.4rem; }
+.tema-documentos { list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.tema-documentos li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.35rem 0; flex-wrap: wrap; }
+.tema-documento-titulo { min-width: 0; overflow-wrap: anywhere; }
+.pastilla-abrible { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }

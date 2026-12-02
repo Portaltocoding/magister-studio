@@ -352,7 +352,8 @@ async def _aplicar_temas(s, r: Resultado) -> dict:
             movidos.append({"documento_id": documento_id, "antes": f.tema_id, "despues": id_de(destino)})
             f.tema_id = id_de(destino)
     lecturas = [Evento(fecha=date.fromisoformat(x["fecha"]), hora=time.fromisoformat(x["hora"]) if x["hora"] else None,
-                       titulo=x["titulo"], tipo="deber", tema_id=id_de(x["tema"])) for x in r.lecturas]
+                       titulo=x["titulo"], tipo="deber", tema_id=id_de(x["tema"]), documento_id=x.get("documento_id"))
+                for x in r.lecturas]
     s.add_all(lecturas)
     await s.flush()
     return {"temas_creados": creados, "movidos": movidos, "lecturas": [e.id for e in lecturas]}

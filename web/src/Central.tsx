@@ -18,6 +18,7 @@ const PanelTriaje = lazy(() => import('./paneles/PanelTriaje.tsx'))
 const PanelPronunciacion = lazy(() => import('./paneles/PanelPronunciacion.tsx'))
 const PanelModelos = lazy(() => import('./paneles/PanelModelos.tsx'))
 const PanelFuentes = lazy(() => import('./paneles/PanelFuentes.tsx'))
+const PanelTemas = lazy(() => import('./paneles/PanelTemas.tsx'))
 const PanelPlan = lazy(() => import('./paneles/PanelPlan.tsx'))
 const PanelExamen = lazy(() => import('./paneles/PanelExamen.tsx'))
 const PanelVideo = lazy(() => import('./paneles/PanelVideo.tsx'))
@@ -107,6 +108,8 @@ function Panel({
       return <PanelCalendario />
     case 'temas':
       return <PanelFuentes />
+    case 'por-tema':
+      return <PanelTemas />
     case 'notas':
       return <PanelNotas />
     case 'buscar':

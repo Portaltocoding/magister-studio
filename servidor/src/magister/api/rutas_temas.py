@@ -122,6 +122,17 @@ async def material_del_tema(mensaje: str) -> tuple[str, list[int]] | None:
     return (tema.nombre, list(versiones)[:MAX_DOCUMENTOS_DEL_TEMA]) if versiones else None
 
 
+def hoy() -> date:
+    return date.today()
+
+
+@rutas.get("/temas/documentos")
+async def pantalla_de_temas(s: AsyncSession = Depends(sesion_por_peticion)) -> dict:
+    """Biblioteca › Temas: cada tema con sus documentos (la versión que abrir) y su próxima lectura; aparte, lo que no
+    tiene tema (ADR-0026)."""
+    return await dt.temas_con_sus_documentos(s, hoy())
+
+
 async def temas_con_documentos() -> list[str]:
     async with nueva_sesion() as s:
         return list((await s.scalars(select(Tema.nombre).where(Tema.id.in_(select(Documento.tema_id))).order_by(Tema.id))).all())

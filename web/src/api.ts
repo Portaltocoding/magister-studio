@@ -695,6 +695,25 @@ export const moverDocumentoDeTema = (documentoId: number, temaId: number | null)
 export const organizarTemas = (todos: boolean, idioma: 'es' | 'en') =>
   pedir<{ propuesta: PropuestaTemas | null; quedan: number }>('/api/temas/organizar', enviarJson({ todos, idioma }))
 
+// Un documento que se puede abrir (ADR-0026): la versión que abrir y si ya se puede estudiar en modo foco. Sin versión
+// utilizable (en cuarentena o retirada), `version_id` es null y no se abre.
+export interface DocumentoAbrible {
+  documento_id: number
+  titulo: string
+  version_id: number | null
+  leible: boolean
+}
+export interface TemaConDocumentos {
+  id: number
+  nombre: string
+  documentos: DocumentoAbrible[]
+  proxima: { fecha: string; titulo: string; documento_id: number | null } | null
+}
+// Biblioteca › Temas: cada tema con sus documentos y su próxima lectura; aparte, lo que no tiene tema.
+export const pantallaDeTemas = () => pedir<{ temas: TemaConDocumentos[]; sin_tema: DocumentoAbrible[] }>('/api/temas/documentos')
+// El fichero tal como entró (un PDF se ve como PDF; lo demás, como texto).
+export const urlOriginal = (versionId: number) => `/api/versiones/${versionId}/original`
+
 // Tus datos (Ajustes): descargarlos todos en un ZIP y las copias de seguridad de la base.
 export interface CopiaBase {
   id: string

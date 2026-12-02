@@ -1,8 +1,10 @@
 """Fuentes, documentos, versiones, fragmentos y búsqueda (Parte III)."""
 
+import asyncio
 from typing import Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -140,6 +142,24 @@ async def ver_version(vid: int, s: AsyncSession = Depends(sesion_por_peticion)) 
         raise HTTPException(404, "versión no encontrada")
     n = len((await s.scalars(select(Fragmento.id).where(Fragmento.version_id == vid))).all())
     return {**_version(v), "fragmentos": n}
+
+
+@rutas.get("/versiones/{vid}/original")
+async def ver_original(vid: int, s: AsyncSession = Depends(sesion_por_peticion)) -> Response:
+    """El fichero tal como entró, para verlo en el navegador (ADR-0026). Un PDF se ve como PDF; todo lo demás, como texto
+    plano: un HTML subido o bajado de la web nunca se ejecuta dentro de Magister."""
+    v = await s.get(Version, vid)
+    if v is None:
+        raise HTTPException(404, "versión no encontrada")
+    try:
+        crudo = await asyncio.to_thread(ingesta.leer_crudo, v.crudo_hash)
+    except OSError as e:
+        raise HTTPException(404, "el fichero original ya no está guardado") from e
+    nombre = quote(str((v.metadatos or {}).get("nombre") or f"documento-{vid}"))
+    cabeceras = {"Content-Disposition": f"inline; filename*=UTF-8''{nombre}", "X-Content-Type-Options": "nosniff"}
+    if v.crudo_tipo == "pdf":
+        return Response(crudo, media_type="application/pdf", headers=cabeceras)
+    return Response(crudo, media_type="text/plain; charset=utf-8", headers=cabeceras)
 
 
 @rutas.get("/fragmentos/{fid}")

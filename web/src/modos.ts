@@ -13,6 +13,7 @@ export type IdModo =
   | 'roadmap'
   | 'calendario'
   | 'temas'
+  | 'por-tema'
   | 'notas'
   | 'buscar'
   | 'web'
@@ -105,6 +106,8 @@ export const GRUPOS: Grupo[] = [
     ayuda: 'De dónde sale lo que estudias',
     modos: [
       { id: 'temas', nombre: 'Tus fuentes', encendido: true, ayuda: 'Tus PDF, libros, notas y webs guardadas' },
+      // `temas` es la ruta de siempre de Tus fuentes (#/temas/<fuente>): los temas de verdad van en #/por-tema.
+      { id: 'por-tema', nombre: 'Temas', encendido: true, ayuda: 'Tus temas con sus documentos y su próxima lectura' },
       { id: 'notas', nombre: 'Mis notas', encendido: true, ayuda: 'Lo que guardaste de Estudio libre: respuestas enteras o trozos marcados' },
       { id: 'buscar', nombre: 'Buscar fuentes', encendido: true, ayuda: 'Rastrea la web en busca de buenas fuentes para un tema o una lección' },
       { id: 'web', nombre: 'Guardar de la web', encendido: true, ayuda: 'Pega enlaces (páginas o PDF) y se guardan con su texto' },

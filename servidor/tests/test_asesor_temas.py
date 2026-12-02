@@ -301,6 +301,10 @@ async def test_ordenar_y_repartir_se_aplica_y_se_deshace(cliente, el_2_de_diciem
         nuevo_id = await s.scalar(select(Tema.id).where(Tema.nombre == "Razonamiento"))
     assert despues["ReAct"] == nuevo_id and despues["TokenPilot"] is None and despues["Meta-Harness"] == x["harness"]
     assert await _eventos() == [("2026-12-03", "ReAct", nuevo_id), ("2026-12-04", "Meta-Harness", x["harness"])]
+    async with nueva_sesion() as s:  # cada lectura sabe qué documento abrir desde el calendario (ADR-0026)
+        from magister.datos.agenda import Evento
+
+        assert (await s.scalars(select(Evento.documento_id).order_by(Evento.id))).all() == [x["ReAct"], x["Meta-Harness"]]
     assert (await cliente.post(f"/api/cambios/{cambio['id']}/aplicar")).status_code == 409  # dos veces no hace nada
 
     assert (await cliente.post(f"/api/cambios/{cambio['id']}/deshacer")).json()["estado"] == "deshecha"

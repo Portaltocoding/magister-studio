@@ -14,8 +14,10 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magister.datos.agenda import Evento
-from magister.datos.fuentes import Documento
+from magister.datos.fuentes import Documento, Version
 from magister.datos.modelos import Tema
+
+NO_UTILIZABLE = ("cuarentena", "retirada")
 
 
 class PropuestaInvalida(ValueError):
@@ -107,7 +109,8 @@ async def aplicar(s: AsyncSession, temas: list[TemaPropuesto], lecturas: list[Le
         if (lec.fecha, titulo) in ya:
             continue
         ya.add((lec.fecha, titulo))
-        s.add(Evento(fecha=lec.fecha, hora=lec.hora, titulo=titulo, tipo="deber", tema_id=tema_id))
+        s.add(Evento(fecha=lec.fecha, hora=lec.hora, titulo=titulo, tipo="deber", tema_id=tema_id,
+                     documento_id=lec.documento_id))
         puestas += 1
     await s.flush()
     return {"temas": salida, "lecturas": puestas}
@@ -122,3 +125,41 @@ async def mover_documento(s: AsyncSession, documento_id: int, tema_id: int | Non
         raise NoEncontrado("tema no encontrado")
     d.tema_id = tema_id
     await s.flush()
+
+
+async def ultimas_versiones(s: AsyncSession, documento_ids: list[int]) -> dict[int, tuple[int, str]]:
+    """De cada documento, su última versión utilizable (id y estado). Sin ninguna (en cuarentena o retirada), no sale.
+    Solo una en estado `lista` se puede estudiar en modo foco; el original se ve en cualquiera de estas."""
+    if not documento_ids:
+        return {}
+    filas = (await s.execute(select(Version.documento_id, Version.id, Version.estado)
+                             .where(Version.documento_id.in_(set(documento_ids)), Version.estado.notin_(NO_UTILIZABLE))
+                             .distinct(Version.documento_id).order_by(Version.documento_id, Version.id.desc()))).all()
+    return {f[0]: (f[1], f[2]) for f in filas}
+
+
+def _doc(documento_id: int, titulo: str, versiones: dict[int, tuple[int, str]]) -> dict:
+    vid, estado = versiones.get(documento_id, (None, None))
+    return {"documento_id": documento_id, "titulo": titulo, "version_id": vid, "leible": estado == "lista"}
+
+
+async def temas_con_sus_documentos(s: AsyncSession, hoy: date) -> dict:
+    """La pantalla de temas: cada tema con sus documentos y su próxima lectura sin hacer desde hoy; aparte, los documentos
+    sin tema que se pueden usar. Un documento del tema sin versión utilizable sale igual, sin `version_id`."""
+    temas = (await s.scalars(select(Tema).order_by(Tema.id))).all()
+    docs = (await s.execute(select(Documento.id, Documento.titulo, Documento.tema_id).order_by(Documento.id))).all()
+    versiones = await ultimas_versiones(s, [d[0] for d in docs])
+    proximas: dict[int, Evento] = {}
+    for e in (await s.scalars(select(Evento).where(Evento.tema_id.is_not(None), Evento.fecha >= hoy, Evento.hecho.is_(False))
+                              .order_by(Evento.fecha, Evento.hora.nulls_last(), Evento.id))).all():
+        proximas.setdefault(e.tema_id, e)
+    salida = []
+    for t in temas:
+        p = proximas.get(t.id)
+        salida.append({
+            "id": t.id, "nombre": t.nombre,
+            "documentos": [_doc(d[0], d[1], versiones) for d in docs if d[2] == t.id],
+            "proxima": {"fecha": p.fecha.isoformat(), "titulo": p.titulo, "documento_id": p.documento_id} if p else None,
+        })
+    sin_tema = [_doc(d[0], d[1], versiones) for d in docs if d[2] is None and d[0] in versiones]
+    return {"temas": salida, "sin_tema": sin_tema}
