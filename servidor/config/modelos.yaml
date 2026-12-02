@@ -64,6 +64,8 @@ prompts:
   documento_diapositivas: explicar
   documento_proyecto: explicar
   documento_video: explicar  # el guion gráfico de un vídeo del chat (como guion_grafico, pero con tu conversación)
+  # «Organiza mis papers por tema» (spec 2026-12-02): Haiku reparte tus documentos en temas; lleva tus documentos.
+  temas_organizar: extraer
   # El modo foco sobre un documento (ADR-0024): las preguntas por idea y la ayuda con un párrafo; llevan tu documento.
   foco_preguntas: explicar
   foco_explicar: explicar

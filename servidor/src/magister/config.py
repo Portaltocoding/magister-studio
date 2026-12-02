@@ -82,6 +82,11 @@ class Ajustes(BaseSettings):
     adjunto_completo_max: int = 12000
     # Lo mismo para generar un documento desde el chat (PDF, fichas, diapositivas), que tiene más margen que un turno.
     documento_contexto_max: int = 30000
+    # «Organiza mis papers por tema» (spec 2026-12-02): cuántos documentos entran en una llamada, cuántos caracteres del
+    # comienzo de cada uno ve el modelo y cuántos temas nuevos puede proponer como mucho.
+    temas_organizar_max: int = 60
+    temas_comienzo: int = 1500
+    temas_nuevos_max: int = 8
     # Modo foco sobre un documento (ADR-0024): sin encabezados se corta en trozos de tantos caracteres (una página) y solo las
     # primeras tantas ideas llevan pregunta (MAGISTER_FOCO_PAGINA, MAGISTER_FOCO_PREGUNTAS_MAX).
     foco_pagina: int = 3500

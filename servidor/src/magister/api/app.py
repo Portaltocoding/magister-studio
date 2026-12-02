@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magister.api.rutas_agenda import rutas as rutas_agenda
+from magister.api.rutas_temas import rutas as rutas_temas
 from magister.api.rutas_examen import rutas as rutas_examen
 from magister.api.rutas_borrar import rutas as rutas_borrar
 from magister.api.rutas_conversaciones import rutas as rutas_conversaciones
@@ -310,6 +311,7 @@ app.include_router(rutas_practica)
 app.include_router(rutas_tutor)
 app.include_router(rutas_produccion)
 app.include_router(rutas_agenda)
+app.include_router(rutas_temas)
 app.include_router(rutas_estudio)
 app.include_router(rutas_notas)
 app.include_router(rutas_documentos)

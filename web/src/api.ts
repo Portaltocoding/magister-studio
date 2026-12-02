@@ -5,6 +5,7 @@ import { textoValidacion } from './componentes/errores.ts'
 import { esErrorDeCuenta, EVENTO_CUENTA_CAIDA, type EstadoBienvenida } from './componentes/bienvenida.ts'
 import type { BorradorProyecto, DocumentoChat } from './componentes/documentosChat.ts'
 import type { DocumentoFoco, FocoDelChat } from './componentes/focoDocumento.ts'
+import type { PropuestaTemas, ResultadoAplicar } from './componentes/temasChat.ts'
 
 // Una petición no ha llegado al servidor: la cabecera (BarraSesion) lo comprueba ya, sin esperar a su minuto.
 export const EVENTO_SIN_RESPUESTA = 'magister-sin-respuesta'
@@ -39,6 +40,8 @@ export interface Mensaje {
     proyecto?: BorradorProyecto
     // «Estudiémoslo en modo foco»: los documentos que se pueden abrir (ADR-0024).
     foco?: FocoDelChat
+    // «Haz un tema», «mételos en X»…: la propuesta de temas con su botón «Aplicar» (spec 2026-12-02).
+    temas?: PropuestaTemas
   } | null
 }
 
@@ -93,6 +96,8 @@ export type EventoTutor =
   | { tipo: 'documento'; documento: DocumentoChat }
   // Has pedido un proyecto paso a paso: el borrador (nombre e idea); lo creas tú con el botón.
   | ({ tipo: 'proyecto_borrador' } & BorradorProyecto)
+  // «Haz un tema», «mételos en X»: la propuesta; la aplicas tú con el botón (spec 2026-12-02).
+  | ({ tipo: 'temas_propuesta' } & PropuestaTemas)
   | { tipo: 'acciones'; acciones: { tipo: 'ir' | 'buscar'; etiqueta: string; ruta?: string; consulta?: string }[] }
 
 export interface ConceptoPlan {
@@ -679,6 +684,14 @@ export const borrarDocumentoChat = (id: number) => pedir<void>(`/api/documentos/
 // El botón «Crear este proyecto»: el mismo `POST /api/proyectos` de la pantalla de Proyectos.
 export const crearProyectoDeBorrador = (cuerpo: { nombre: string; idea: string; investigar: boolean }) =>
   pedir<{ id: number }>('/api/proyectos', enviarJson(cuerpo))
+
+// Temas sin plan (spec 2026-12-02): aplicar la propuesta del chat y mover un documento de tema.
+export const aplicarTemas = (propuesta: PropuestaTemas) => pedir<ResultadoAplicar>('/api/temas/aplicar', enviarJson(propuesta))
+export const moverDocumentoDeTema = (documentoId: number, temaId: number | null) =>
+  pedir<{ id: number; tema_id: number | null }>(`/api/fuentes/documentos/${documentoId}/tema`, enviarJson({ tema_id: temaId }, 'PUT'))
+// «Organizar por tema»: pide al modelo una propuesta para los documentos sin tema (o para todos). Gasta cuota.
+export const organizarTemas = (todos: boolean, idioma: 'es' | 'en') =>
+  pedir<{ propuesta: PropuestaTemas | null; quedan: number }>('/api/temas/organizar', enviarJson({ todos, idioma }))
 
 // Tus datos (Ajustes): descargarlos todos en un ZIP y las copias de seguridad de la base.
 export interface CopiaBase {

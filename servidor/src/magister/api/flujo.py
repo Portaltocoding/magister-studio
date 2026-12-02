@@ -119,6 +119,8 @@ async def flujo_tutor(
                         extra["opciones"] = datos  # las respuestas rápidas se guardan con el mensaje (al recargar)
                     elif tipo == "proyecto_borrador":
                         extra["proyecto"] = datos  # el borrador del proyecto también: el botón vuelve al recargar
+                    elif tipo == "temas_propuesta":
+                        extra["temas"] = datos  # la propuesta de temas (spec 2026-12-02): su tarjeta vuelve al recargar
                     elif tipo == "foco_documento":
                         extra["foco"] = datos  # los botones «Abrir en modo foco» también vuelven al recargar (ADR-0024)
                     elif tipo == "documento":

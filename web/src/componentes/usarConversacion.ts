@@ -25,6 +25,7 @@ export const aBurbuja = (m: Mensaje, documentos: DocumentoChat[] = []): Burbuja 
   noCuenta: m.cuenta === false,
   documentos: documentos.length ? documentos : undefined,
   proyecto: m.respuestas_rapidas?.proyecto,
+  temas: m.respuestas_rapidas?.temas,
   foco: documentosFoco(m.respuestas_rapidas).length ? documentosFoco(m.respuestas_rapidas) : undefined,
 })
 
@@ -35,7 +36,7 @@ export const respuestasDelUltimo = (ms: Mensaje[]): { valor: string; etiqueta: s
 }
 
 // Lo que se enseña de cada nodo del grafo mientras trabaja; el diccionario (pensando.fase.<nodo>) lo da en el idioma de ahora.
-const NODOS_FASE = ['proyecto', 'extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
+const NODOS_FASE = ['proyecto', 'organizar','extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
 export const nombreFase = (nodo: string): string => (NODOS_FASE.includes(nodo) ? t(`pensando.fase.${nodo}` as Clave) : nodo)
 
 // Lo que se ve mientras llega la respuesta: los pasos hechos, el pulso del modelo (cada señal mientras razona) y, si
@@ -126,6 +127,9 @@ export function usarConversacion(
               break
             case 'proyecto_borrador':
               actualizarUltima((b) => ({ ...b, proyecto: { nombre: ev.nombre, idea: ev.idea } }))
+              break
+            case 'temas_propuesta':
+              actualizarUltima((b) => ({ ...b, temas: { accion: ev.accion, temas: ev.temas, lecturas: ev.lecturas ?? [] } }))
               break
             case 'acciones':
               actualizarUltima((b) => ({ ...b, acciones: ev.acciones }))

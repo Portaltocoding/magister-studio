@@ -31,9 +31,13 @@ def clave(documento_id: int) -> str:
     return cola.clave_idempotencia(tipo=TIPO, documento=documento_id)
 
 
-async def pedir(documento_id: int, alcance: str = "todo") -> int:
-    """Pone en la cola el documento y apunta el trabajo en su fila. Devuelve el id del trabajo."""
-    tid, _ = await cola.encolar(TIPO, None, None, {"documento_id": documento_id, "alcance": alcance}, clave(documento_id))
+async def pedir(documento_id: int, alcance: str = "todo", versiones: list[int] | None = None) -> int:
+    """Pone en la cola el documento y apunta el trabajo en su fila. Devuelve el id del trabajo. Con `versiones` (las de
+    los documentos de un tema: «hazme fichas del tema harness», spec 2026-12-02), sale de ellas y no de lo adjuntado."""
+    parametros: dict = {"documento_id": documento_id, "alcance": alcance}
+    if versiones:
+        parametros["versiones"] = [int(v) for v in versiones]
+    tid, _ = await cola.encolar(TIPO, None, None, parametros, clave(documento_id))
     await dd.poner_trabajo(documento_id, tid)
     return tid
 
@@ -66,6 +70,8 @@ async def ejecutar(trabajo_id: int, parametros: dict) -> None:
 
     await progreso("contexto", 0, 3)
     adjuntos, turnos = await _conversacion(doc)
+    if parametros.get("versiones"):
+        adjuntos = [int(v) for v in parametros["versiones"]]
     contexto = await mat.reunir_contexto(buscador() if adjuntos else None, adjuntos, turnos, doc.peticion,
                                          parametros.get("alcance") or "todo", ajustes.documento_contexto_max)
     if await cola.cancelado(trabajo_id):

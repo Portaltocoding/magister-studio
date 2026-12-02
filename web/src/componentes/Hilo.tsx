@@ -21,6 +21,8 @@ import { BotonGuardar, GuardarMarcado, usarGuardadas } from './GuardarNota.tsx'
 import { demasiadoLargo, largoMensaje, LIMITE_MENSAJE } from './turnos.ts'
 import DocumentoChatTarjeta from './DocumentoChat.tsx'
 import BorradorProyectoTarjeta from './BorradorProyecto.tsx'
+import PropuestaTemasTarjeta from './PropuestaTemas.tsx'
+import type { PropuestaTemas } from './temasChat.ts'
 import FocoDocumentoBotones from './FocoDocumentoBotones.tsx'
 import type { DocumentoFoco } from './focoDocumento.ts'
 import type { BorradorProyecto, DocumentoChat } from './documentosChat.ts'
@@ -47,6 +49,8 @@ export interface Burbuja {
   proyecto?: BorradorProyecto
   // «Abrir en modo foco» (ADR-0024): los documentos adjuntos que se pueden estudiar sin plan.
   foco?: DocumentoFoco[]
+  // La propuesta de temas («haz un tema», «mételos en X») con su botón «Aplicar».
+  temas?: PropuestaTemas
 }
 
 interface Props {
@@ -350,6 +354,7 @@ export default function Hilo({
             {b.acciones && b.acciones.length > 0 && b.estado === 'completo' && <Acciones acciones={b.acciones} />}
             {b.rol === 'tutor' && b.documentos?.map((d) => <DocumentoChatTarjeta key={d.id} inicial={d} alReintentar={escribiendo ? undefined : alEnviar} />)}
             {b.rol === 'tutor' && b.proyecto && <BorradorProyectoTarjeta borrador={b.proyecto} mensajeId={mid} />}
+            {b.rol === 'tutor' && b.temas && <PropuestaTemasTarjeta key={mid ?? b.clave} inicial={b.temas} mensajeId={mid} />}
             {b.rol === 'tutor' && b.foco && b.foco.length > 0 && <FocoDocumentoBotones documentos={b.foco} />}
             {guardable && b.rol === 'tutor' && b.estado === 'completo' && mid != null && b.contenido.trim() && (
               <BotonGuardar mensajeId={mid} texto={b.contenido} guardada={guardadas.has(mid)} />

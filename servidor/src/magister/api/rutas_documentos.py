@@ -23,21 +23,30 @@ from magister.datos import documentos_chat as dd
 from magister.datos.sesion import nueva_sesion
 from magister.flujo import comun
 from magister.flujo import documentos as doc
+from magister.flujo import temas as tm
 from magister.flujo.intencion import pide_guardar, pide_plan
 from magister.trabajos import cola
 
 rutas = APIRouter(prefix="/api")
 registro = logging.getLogger("magister.api")
 
+# Las acciones de temas que contesta el chat (spec 2026-12-02); una nueva en `flujo/temas.py` no entra hasta añadirla aquí.
+ACCIONES_DE_TEMAS = ("crear", "meter", "organizar", "calendario")
+
 
 # ===== Los atajos del chat =====
 
 
-def atajo(contenido: str, tipo_conversacion: str, voz: bool = False, llamada: bool = False, asesor: bool = False) -> doc.Peticion | None:
-    """La petición de documento o de proyecto que hay en el mensaje, o None si sigue su camino al tutor. Solo en Estudio
-    libre y por escrito; quien pide un plan o dice «guárdalo» sigue por su flujo."""
+def atajo(contenido: str, tipo_conversacion: str, voz: bool = False, llamada: bool = False,
+          asesor: bool = False) -> doc.Peticion | tm.PeticionTema | None:
+    """La petición de documento, de proyecto o de temas (spec 2026-12-02) que hay en el mensaje, o None si sigue su camino
+    al tutor. Solo en Estudio libre y por escrito; quien pide un plan o dice «guárdalo» sigue por su flujo, salvo
+    «repártemelos en el calendario», que habla de documentos y no de un plan (`flujo/temas.py` ya lo comprueba)."""
     if tipo_conversacion != "libre" or voz or llamada or asesor:
         return None
+    tema = tm.detectar(contenido)
+    if tema is not None and tema.accion in ACCIONES_DE_TEMAS and (tema.accion == "calendario" or not pide_plan(contenido)):
+        return tema
     if pide_plan(contenido) or pide_guardar(contenido):
         return None
     pet = doc.detectar(contenido)
@@ -83,10 +92,17 @@ async def _adjuntos_estudiables(adjuntos: list[int]) -> list[dict]:
             if v in por_id and por_id[v][2] not in ("cuarentena", "retirada") and (por_id[v][3] or 0) > 0][:MAX_DOCUMENTOS_FOCO]
 
 
-async def eventos_del_atajo(cid: int, pet: doc.Peticion, contenido: str, turnos: list[dict], adjuntos: list[int]) -> AsyncIterator[dict]:
+async def eventos_del_atajo(cid: int, pet: doc.Peticion | tm.PeticionTema, contenido: str, turnos: list[dict],
+                            adjuntos: list[int]) -> AsyncIterator[dict]:
     """Lo que contesta el chat a un atajo, como eventos del flujo normal: `delta` con la frase, y `documento`,
-    `opciones` o `proyecto_borrador`. Nada de esto llama al tutor."""
+    `opciones`, `proyecto_borrador` o `temas_propuesta`. Nada de esto llama al tutor."""
     idioma = await _idioma(contenido, turnos)
+    if isinstance(pet, tm.PeticionTema):
+        from magister.api.rutas_temas import eventos_de_tema
+
+        async for ev in eventos_de_tema(pet, adjuntos, idioma):
+            yield ev
+        return
     if pet.clase == "foco":
         # El modo foco (ADR-0024): sin modelo ni cola. Lo adjuntado, el más reciente primero, con un botón por documento.
         if not adjuntos:
@@ -102,9 +118,18 @@ async def eventos_del_atajo(cid: int, pet: doc.Peticion, contenido: str, turnos:
             yield {"tipo": "delta", "t": doc.texto(idioma, "foco_varios")}
         yield {"tipo": "foco_documento", "documentos": docs}
         return
+    # «Hazme fichas del tema harness» (spec 2026-12-02): los documentos de ese tema mandan sobre lo adjuntado.
+    del_tema = None
+    if pet.clase in ("documento", "proyecto"):
+        from magister.api.rutas_temas import material_del_tema
+
+        del_tema = await material_del_tema(contenido)
+    if del_tema is not None:
+        adjuntos = del_tema[1]
     if not hay_de_donde_sacarlo(adjuntos, turnos):
         yield {"tipo": "delta", "t": doc.texto(idioma, "sin_contexto")}
         return
+    nota_tema = tm.texto(idioma, "del_tema", n=len(adjuntos), nombre=del_tema[0]) if del_tema else ""
     if pet.clase == "ambiguo":
         yield {"tipo": "delta", "t": doc.texto(idioma, "ambiguo")}
         yield {"tipo": "opciones", **doc.opciones_de_tipos(idioma)}
@@ -115,11 +140,11 @@ async def eventos_del_atajo(cid: int, pet: doc.Peticion, contenido: str, turnos:
 
         doc_id = await dd.crear(cid, pet.tipo, contenido, idioma)
         try:
-            await job.pedir(doc_id, pet.alcance)
+            await job.pedir(doc_id, pet.alcance, adjuntos if del_tema else None)
         except Exception:  # noqa: BLE001  (sin cola no hay documento: no se deja una fila colgada)
             await dd.borrar(doc_id)
             raise
-        yield {"tipo": "delta", "t": doc.texto(idioma, "preparando", pet.tipo)}
+        yield {"tipo": "delta", "t": doc.texto(idioma, "preparando", pet.tipo) + nota_tema}
         yield {"tipo": "documento", "documento": await ver_documento(doc_id)}
         return
     # Un proyecto: el borrador (nombre e idea) a partir de lo adjuntado y lo hablado; lo crea el alumno con el botón.

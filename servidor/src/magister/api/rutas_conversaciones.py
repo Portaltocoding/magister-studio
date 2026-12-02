@@ -242,7 +242,8 @@ def guardador(cid: int, cuenta: bool):
 
         # Las respuestas rápidas del mensaje: las del diagnóstico o de «¿qué documento?», o el borrador de un proyecto.
         rapidas = (extra.get("opciones") or ({"proyecto": extra["proyecto"]} if extra.get("proyecto") else None)
-                   or ({"foco": extra["foco"]} if extra.get("foco") else None))
+                   or ({"foco": extra["foco"]} if extra.get("foco") else None)
+                   or ({"temas": extra["temas"]} if extra.get("temas") else None))
         mid = await dc.guardar_respuesta(cid, texto, estado, ajustes.modelo, ajustes.motor, ms_primer, ms_total, cuenta,
                                          traza_actual.get(), rapidas)
         if extra.get("documento_id"):

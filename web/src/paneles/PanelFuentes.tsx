@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { t } from '../i18n/i18n.ts'
+import { idiomaActual, t } from '../i18n/i18n.ts'
 import { usarIdioma } from '../i18n/usarIdioma.ts'
+import PropuestaTemasTarjeta from '../componentes/PropuestaTemas.tsx'
+import type { PropuestaTemas } from '../componentes/temasChat.ts'
+import { errorLegible } from '../componentes/errores.ts'
 import Vacio, { irARuta } from '../componentes/Vacio.tsx'
 import Cargando, { mensajeDe, TextoError } from '../componentes/Cargando.tsx'
 import { avisoIncompleta } from '../componentes/bibliotecaLeccion.ts'
@@ -13,6 +16,8 @@ import {
   listarFuentes,
   listarPropuestas,
   listarTemas,
+  moverDocumentoDeTema,
+  organizarTemas,
   reintentarVersion,
   subirFichero,
   type DocumentoInfo,
@@ -38,6 +43,11 @@ export default function PanelFuentes() {
   // Hasta que llegan las fuentes no se pinta la lista (si no, un fallo se vería como «Sin fuentes todavía»).
   const [cargada, setCargada] = useState(false)
   const [fallo, setFallo] = useState<string | null>(null)
+  // «Organizar por tema»: la propuesta del modelo (o el motivo de que no haya) y lo que queda sin tema.
+  const [organizando, setOrganizando] = useState(false)
+  const [todos, setTodos] = useState(false)
+  const [org, setOrg] = useState<{ propuesta: PropuestaTemas | null; quedan: number } | null>(null)
+  const [falloOrg, setFalloOrg] = useState<string | null>(null)
 
   const recargar = useCallback(() => {
     setFallo(null)
@@ -76,6 +86,30 @@ export default function PanelFuentes() {
     }, 3000)
     return () => clearInterval(t)
   }, [docs, cargarDocs])
+
+  const organizar = async () => {
+    setOrganizando(true)
+    setFalloOrg(null)
+    setOrg(null)
+    try {
+      setOrg(await organizarTemas(todos, idiomaActual()))
+    } catch (e) {
+      setFalloOrg(errorLegible(String((e as Error).message)).mensaje)
+    } finally {
+      setOrganizando(false)
+    }
+  }
+
+  const cambiarTema = async (documentoId: number, temaId: number | null) => {
+    try {
+      await moverDocumentoDeTema(documentoId, temaId)
+      setAviso(null)
+    } catch (e) {
+      setAviso(t('fuen.noMover', { motivo: mensajeDe(e) }))
+    }
+    cargarDocs()
+    recargar()
+  }
 
   const conAviso = async (accion: () => Promise<unknown>, texto: string) => {
     try {
@@ -123,6 +157,48 @@ export default function PanelFuentes() {
             { titulo: t('vacio.fuentes.p3.t'), texto: t('vacio.fuentes.p3.x') },
           ]}
         />
+      )}
+      {fuentes.length > 0 && (
+        <section className="temas-organizar">
+          <div className="fila">
+            <button className="boton-mini" disabled={organizando} onClick={organizar}>
+              {organizando ? t('fuen.organizando') : t('fuen.organizar')}
+            </button>
+            <label>
+              <input type="checkbox" checked={todos} disabled={organizando} onChange={(e) => setTodos(e.target.checked)} />{' '}
+              {t('fuen.organizarTodos')}
+            </label>
+          </div>
+          <p className="nota">{t('fuen.organizarNota')}</p>
+          {falloOrg && (
+            <p className="nota" role="alert">
+              {t('fuen.organizarError', { detalle: falloOrg })}
+            </p>
+          )}
+          {org && !org.propuesta && (
+            <p className="nota" role="status">
+              {t(todos ? 'fuen.organizarNada.todos' : 'fuen.organizarNada')}
+            </p>
+          )}
+          {org?.propuesta && (
+            <>
+              <PropuestaTemasTarjeta
+                key={JSON.stringify(org.propuesta)}
+                inicial={org.propuesta}
+                mensajeId={null}
+                alAplicar={() => {
+                  cargarDocs()
+                  recargar()
+                }}
+              />
+              {org.quedan > 0 && (
+                <p className="nota" role="status">
+                  {t('fuen.organizarQuedan', { n: org.quedan })}
+                </p>
+              )}
+            </>
+          )}
+        </section>
       )}
       <div className="tarjetas tarjetas-fuentes">
         {fuentes.map((f) => (
@@ -240,6 +316,7 @@ export default function PanelFuentes() {
                 <tr>
                   <th>{t('fuen.col.doc')}</th>
                   <th>{t('fuen.col.estado')}</th>
+                  <th>{t('fuen.tema')}</th>
                   <th>{t('fuen.col.frag')}</th>
                   <th />
                 </tr>
@@ -288,6 +365,20 @@ export default function PanelFuentes() {
                           </button>
                         </>
                       )}
+                    </td>
+                    <td>
+                      <select
+                        aria-label={t('fuen.temaDeAria', { titulo: d.titulo })}
+                        value={d.tema_id ?? ''}
+                        onChange={(e) => cambiarTema(d.id, e.target.value ? Number(e.target.value) : null)}
+                      >
+                        <option value="">{t('fuen.sinTemaDoc')}</option>
+                        {temas.map((tm) => (
+                          <option key={tm.id} value={tm.id}>
+                            {tm.nombre}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td>{d.fragmentos}</td>
                     <td>
