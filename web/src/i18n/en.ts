@@ -1950,6 +1950,7 @@ export const en: Record<keyof typeof es, string> = {
   'pensando.fase.guardar': 'Saving',
   'pensando.fase.buscar': 'Searching your sources',
   'pensando.fase.recuperar': 'Searching your sources',
+  'pensando.fase.adjuntos': 'Finishing reading your documents before answering',
   'pensando.fase.reescribir': 'Understanding your question',
   'pensando.fase.responder': 'Preparing the answer',
   'pensando.fase.aclarar': 'Thinking what to ask you',

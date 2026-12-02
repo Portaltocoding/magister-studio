@@ -37,7 +37,7 @@ export const respuestasDelUltimo = (ms: Mensaje[]): { valor: string; etiqueta: s
 }
 
 // Lo que se enseña de cada nodo del grafo mientras trabaja; el diccionario (pensando.fase.<nodo>) lo da en el idioma de ahora.
-const NODOS_FASE = ['proyecto', 'organizar','extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
+const NODOS_FASE = ['adjuntos', 'proyecto', 'organizar','extraer', 'a_diagnostico', 'preguntar', 'planificar', 'calendarizar', 'negociar', 'explicar_fallo', 'guardar', 'buscar', 'recuperar', 'reescribir', 'responder', 'aclarar', 'preparar', 'comprobar', 'corregir']
 export const nombreFase = (nodo: string): string => (NODOS_FASE.includes(nodo) ? t(`pensando.fase.${nodo}` as Clave) : nodo)
 
 // Lo que se ve mientras llega la respuesta: los pasos hechos, el pulso del modelo (cada señal mientras razona) y, si

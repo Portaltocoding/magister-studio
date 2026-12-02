@@ -108,9 +108,10 @@ export function usarAdjuntos(temaId: number | null = null) {
   }, [fuente, adjuntos])
 
   const quitar = (id: number) => setAdjuntos((a) => a.filter((x) => x.id !== id))
-  // Tras enviar: la caja queda limpia; la conversación ya los recuerda en el servidor.
-  const vaciar = useCallback(() => {
-    setAdjuntos((a) => a.filter((x) => x.estado === 'subiendo'))
+  // Tras enviar: salen de la caja los que viajaron (la conversación ya los recuerda en el servidor) y los fallidos;
+  // uno que añadiste mientras el mensaje esperaba sigue ahí, leyéndose, para el siguiente.
+  const vaciar = useCallback((enviados: number[]) => {
+    setAdjuntos((a) => a.filter((x) => x.estado !== 'error' && !(x.version_id != null && enviados.includes(x.version_id))))
     setAviso(null)
   }, [])
   return { adjuntos, subir, quitar, vaciar, aviso, avisar: setAviso }

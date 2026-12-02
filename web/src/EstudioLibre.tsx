@@ -1,5 +1,5 @@
 import { usarAdjuntos } from './componentes/usarAdjuntos.ts'
-import { paraEnviar } from './componentes/adjuntosPuro.ts'
+import { paraEnviar, pausa, porLeer } from './componentes/adjuntosPuro.ts'
 import { t } from './i18n/i18n.ts'
 import { usarIdioma } from './i18n/usarIdioma.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -15,6 +15,7 @@ import {
   listarPlanes,
   propuestaPendiente,
   verPlan,
+  type EventoTutor,
   type Propuesta,
 } from './api.ts'
 import Cuestionario, { borrarCuestionario } from './componentes/Cuestionario.tsx'
@@ -65,14 +66,23 @@ export default function EstudioLibre({ conversacionId, tipo, alCrear, alCambiar 
     setAviso(avisoAlAceptar(r.tareas.length, r.aviso))
   }, [])
 
-  // Los adjuntos listos (o aún leyéndose) viajan con el mensaje; el servidor los recuerda en la conversación.
-  const adjuntosAhora = useRef<() => { ids: number[]; vaciar: () => void }>(() => ({ ids: [], vaciar: () => undefined }))
+  // El tutor lee antes de contestar: si al enviar queda algún adjunto subiéndose o leyéndose, el mensaje espera (con su
+  // fase a la vista) y sale cuando todos están listos o han fallado. Solo viajan los leídos; el servidor los recuerda.
+  const adjuntosAhora = useRef<() => { ids: number[]; porLeer: string[]; vaciar: (enviados: number[]) => void }>(() => ({
+    ids: [],
+    porLeer: [],
+    vaciar: () => undefined,
+  }))
   const abrir = useCallback(
-    (texto: string, signal: AbortSignal) => {
+    async function* (texto: string, signal: AbortSignal): AsyncIterable<EventoTutor> {
       if (conversacionId == null) throw new Error('sin conversación')
+      if (adjuntosAhora.current().porLeer.length) {
+        yield { tipo: 'fase', nodo: 'adjuntos' }
+        while (adjuntosAhora.current().porLeer.length) await pausa(500, signal)
+      }
       const { ids, vaciar } = adjuntosAhora.current()
-      if (ids.length) vaciar()
-      return enviar(conversacionId, texto, signal, !noCuenta, false, ids.length ? { adjuntos: ids } : {})
+      if (ids.length) vaciar(ids)
+      yield* enviar(conversacionId, texto, signal, !noCuenta, false, ids.length ? { adjuntos: ids } : {})
     },
     [conversacionId, noCuenta],
   )
@@ -95,7 +105,7 @@ export default function EstudioLibre({ conversacionId, tipo, alCrear, alCambiar 
   )
   const [pendiente, setPendiente] = useState<string | null>(null)
   const { adjuntos, subir, quitar, vaciar, aviso: avisoAdjuntar } = usarAdjuntos()
-  adjuntosAhora.current = () => ({ ids: paraEnviar(adjuntos), vaciar })
+  adjuntosAhora.current = () => ({ ids: paraEnviar(adjuntos), porLeer: porLeer(adjuntos), vaciar })
   const conAdjuntos = { alAdjuntar: subir, adjuntos, alQuitarAdjunto: quitar, avisoAdjuntar }
   // La que acabamos de crear aquí: no se recarga desde la API, o borraría la respuesta que está llegando.
   const recienCreada = useRef<number | null>(null)

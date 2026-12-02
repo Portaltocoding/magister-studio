@@ -1949,6 +1949,7 @@ export const es = {
   'pensando.fase.guardar': 'Guardando',
   'pensando.fase.buscar': 'Buscando en tus fuentes',
   'pensando.fase.recuperar': 'Buscando en tus fuentes',
+  'pensando.fase.adjuntos': 'Terminando de leer tus documentos antes de contestar',
   'pensando.fase.reescribir': 'Entendiendo tu pregunta',
   'pensando.fase.responder': 'Preparando la respuesta',
   'pensando.fase.aclarar': 'Pensando qué preguntarte',

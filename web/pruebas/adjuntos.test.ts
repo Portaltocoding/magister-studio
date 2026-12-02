@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clasificar, paraEnviar, MAX_BYTES } from '../src/componentes/adjuntosPuro.ts'
+import { clasificar, paraEnviar, pausa, porLeer, MAX_BYTES } from '../src/componentes/adjuntosPuro.ts'
 
 const f = (name: string, size = 1000) => ({ name, size })
 
@@ -25,7 +25,7 @@ test('el mismo fichero dos veces: el segundo se rechaza como repetido, salvo que
   assert.equal(lote.rechazados[0].motivo, 'repetido')
 })
 
-test('con el mensaje viajan los adjuntos listos o leyéndose, sin repetir', () => {
+test('con el mensaje solo viajan los adjuntos ya leídos, sin repetir', () => {
   const adj = [
     { estado: 'listo', version_id: 4 },
     { estado: 'indexando', version_id: 5 },
@@ -33,5 +33,21 @@ test('con el mensaje viajan los adjuntos listos o leyéndose, sin repetir', () =
     { estado: 'error', version_id: 6 },
     { estado: 'listo', version_id: 4 },
   ]
-  assert.deepEqual(paraEnviar(adj), [4, 5])
+  assert.deepEqual(paraEnviar(adj), [4])
+})
+
+test('el mensaje espera mientras quede alguno subiéndose o leyéndose; los fallidos no hacen esperar', () => {
+  const adj = (...estados: string[]) => estados.map((estado, i) => ({ nombre: `d${i}.pdf`, estado, version_id: i }))
+  assert.deepEqual(porLeer(adj('listo', 'indexando', 'subiendo', 'error')), ['d1.pdf', 'd2.pdf'])
+  assert.deepEqual(porLeer(adj('listo', 'error')), [])
+  assert.deepEqual(porLeer([]), [])
+})
+
+test('la espera se corta al parar, con el mismo AbortError que una respuesta cortada', async () => {
+  await pausa(1, new AbortController().signal) // sin parar, simplemente espera
+  const c = new AbortController()
+  const espera = pausa(10_000, c.signal)
+  c.abort()
+  await assert.rejects(espera, (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
+  await assert.rejects(pausa(10_000, c.signal), (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
 })

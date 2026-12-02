@@ -43,6 +43,29 @@ export function clasificar<T extends Candidato>(ficheros: T[], ya: YaAdjunto[]):
   return { aceptados, rechazados }
 }
 
-// Los adjuntos que ya pueden viajar con el mensaje: los listos y los que aún se leen (el servidor los espera).
+// Los adjuntos que viajan con el mensaje: solo los ya leídos. Uno a medio indexar aún no tiene fragmentos y el tutor
+// contestaría sin haberlo leído (el servidor no lo espera).
 export const paraEnviar = <A extends { estado: string; version_id: number | null }>(adjuntos: A[]): number[] =>
-  [...new Set(adjuntos.filter((a) => (a.estado === 'listo' || a.estado === 'indexando') && a.version_id != null).map((a) => a.version_id as number))]
+  [...new Set(adjuntos.filter((a) => a.estado === 'listo' && a.version_id != null).map((a) => a.version_id as number))]
+
+// Los que el mensaje tiene que esperar antes de salir: los que aún se suben o se leen. Uno fallido no hace esperar
+// (se queda en la caja con su motivo).
+export const porLeer = <A extends { nombre: string; estado: string }>(adjuntos: A[]): string[] =>
+  adjuntos.filter((a) => a.estado === 'subiendo' || a.estado === 'indexando').map((a) => a.nombre)
+
+// Un rato de espera que se corta al pulsar «parar»: falla con el mismo AbortError que un fetch cortado, así el hilo
+// marca el mensaje como interrumpido en vez de seguir esperando.
+export const pausa = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((listo, falla) => {
+    const cortada = () => falla(new DOMException('Parado mientras se leían los adjuntos', 'AbortError'))
+    if (signal.aborted) return cortada()
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', alParar)
+      listo()
+    }, ms)
+    const alParar = () => {
+      clearTimeout(t)
+      cortada()
+    }
+    signal.addEventListener('abort', alParar, { once: true })
+  })
