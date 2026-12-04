@@ -2309,6 +2309,8 @@ export const en: Record<keyof typeof es, string> = {
   'foco.doc.abrirAria': 'Open «{titulo}» in focus mode',
   'foco.doc.cargando': 'Opening the document…',
   'foco.doc.noAbrir': "I couldn't open the document: {motivo}",
+  'lector.pagina': 'Page {n} of {total}',
+  'lector.figura': 'Figure',
   'foco.doc.preparando': "I'm preparing the questions for this document. You can keep reading: they'll show up at the end of each idea.",
   'foco.doc.errorPreguntas': "I couldn't prepare the questions for this document. You can still read it.",
   'foco.doc.reintentar': 'Try again',

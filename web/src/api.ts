@@ -6,6 +6,7 @@ import { esErrorDeCuenta, EVENTO_CUENTA_CAIDA, type EstadoBienvenida } from './c
 import type { BorradorProyecto, DocumentoChat } from './componentes/documentosChat.ts'
 import type { DocumentoFoco, FocoDelChat } from './componentes/focoDocumento.ts'
 import type { PropuestaTemas, ResultadoAplicar } from './componentes/temasChat.ts'
+import type { PaginaPdf } from './componentes/lecturaPdf.ts'
 
 // Una petición no ha llegado al servidor: la cabecera (BarraSesion) lo comprueba ya, sin esperar a su minuto.
 export const EVENTO_SIN_RESPUESTA = 'magister-sin-respuesta'
@@ -713,6 +714,19 @@ export interface TemaConDocumentos {
 export const pantallaDeTemas = () => pedir<{ temas: TemaConDocumentos[]; sin_tema: DocumentoAbrible[] }>('/api/temas/documentos')
 // El fichero tal como entró (un PDF se ve como PDF; lo demás, como texto).
 export const urlOriginal = (versionId: number) => `/api/versiones/${versionId}/original`
+
+// Leer un documento en el modo foco (ADR-0027): un PDF encima de sus páginas; lo demás, su texto entero.
+export interface PaginasParaLeer {
+  version_id: number
+  titulo: string
+  pdf: boolean
+  paginas: PaginaPdf[]
+}
+export const paginasParaLeer = (versionId: number) => pedir<PaginasParaLeer>(`/api/foco/documento/${versionId}/paginas`)
+export const textoParaLeer = (versionId: number) =>
+  pedir<{ version_id: number; titulo: string; texto: string }>(`/api/foco/documento/${versionId}/texto`)
+// n desde 1; la escala, según la pantalla (una pantalla retina pide más píxeles).
+export const urlPagina = (versionId: number, n: number, escala: number) => `/api/foco/documento/${versionId}/pagina/${n}?escala=${escala}`
 
 // Tus datos (Ajustes): descargarlos todos en un ZIP y las copias de seguridad de la base.
 export interface CopiaBase {

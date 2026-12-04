@@ -33,6 +33,7 @@ import MarcoFoco, { pedirPantallaCompleta, reloj } from '../componentes/MarcoFoc
 import Vacio, { irARuta } from '../componentes/Vacio.tsx'
 import Mascota from '../Mascota.tsx'
 import Cargando, { mensajeDe, TextoError } from '../componentes/Cargando.tsx'
+import LectorDocumento from './LectorDocumento.tsx'
 import type { IdModo } from '../modos.ts'
 import { aCss } from '../componentes/escala.ts'
 import { avisoDictado, enVivo, leerPermisoDictado, olvidarPermisoDictado, unirDictado, usarDictado } from '../componentes/dictado.ts'
@@ -332,12 +333,6 @@ export const nombreNota = (n: string): string => (['perfecta', 'bien', 'parcial'
 export async function cargarLeccion(mid: number): Promise<Leccion> {
   const l = await pedir<Omit<Leccion, 'material_id'>>(`/api/tutor/leccion/${mid}`)
   return { ...l, material_id: mid, formulas: l.formulas ?? [] }
-}
-
-// Un documento cualquiera como si fuera una lección (ADR-0024): cada apartado, una idea con su texto tal cual.
-export async function cargarDocumento(versionId: number): Promise<Leccion> {
-  const l = await pedir<Omit<Leccion, 'material_id'>>(`/api/foco/documento/${versionId}`)
-  return { ...l, material_id: versionId, formulas: l.formulas ?? [], definiciones: l.definiciones ?? [] }
 }
 
 // Una comprobación al final de cada idea: respondes de memoria y el tutor corrige. Lo escrito lo guarda la lección
@@ -1750,57 +1745,6 @@ export const saludo = () => {
 
 // «Hoy»: tus cifras, tu día y la lección de hoy (el tutor que te guía está en PanelGuia).
 // vista «foco»: su propia entrada en la barra lateral, con todas las lecciones para elegir.
-// Un documento cualquiera en modo foco (ADR-0024), sin pasar por Hoy ni por los planes: #/foco/doc/<versión>. Pide el
-// documento como una lección (cada apartado, una idea con su texto tal cual) y, mientras se preparan sus preguntas, lo vuelve
-// a pedir cada pocos segundos: la lección se actualiza sin cerrar la que estás leyendo.
-const ESPERA_PREGUNTAS_MS = 4000
-
-function PanelDocumento({ versionId, idea, irA }: { versionId: number; idea: number | null; irA: (m: IdModo) => void }) {
-  usarIdioma()
-  const [leccion, setLeccion] = useState<Leccion | null>(null)
-  const [fallo, setFallo] = useState<string | null>(null)
-  const [intento, setIntento] = useState(0)
-  const [inicial] = useState(() => aplicarIdea(leerAvance(claveLocalDocumento(versionId)), idea))
-
-  useEffect(() => {
-    let vivo = true
-    let espera = 0
-    const cargar = async () => {
-      try {
-        const l = await cargarDocumento(versionId)
-        if (!vivo) return
-        setLeccion(l)
-        setFallo(null)
-        if (l.preparando) espera = window.setTimeout(() => void cargar(), ESPERA_PREGUNTAS_MS)
-      } catch (e) {
-        if (vivo) setFallo(t('foco.doc.noAbrir', { motivo: mensajeDe(e) }))
-      }
-    }
-    void cargar()
-    return () => {
-      vivo = false
-      window.clearTimeout(espera)
-    }
-  }, [versionId, intento])
-
-  if (!leccion) return <Cargando texto={t('foco.doc.cargando')} error={fallo} reintentar={() => setIntento((x) => x + 1)} />
-  return (
-    <FocoLeccion
-      key={versionId}
-      leccion={leccion}
-      repasos={0}
-      inicial={inicial}
-      irA={irA}
-      alSalir={() => undefined}
-      alReintentarPreguntas={() =>
-        void pedir(`/api/foco/documento/${versionId}/preguntas`, { method: 'POST' })
-          .then(() => setIntento((x) => x + 1))
-          .catch((e) => setFallo(t('foco.doc.noAbrir', { motivo: mensajeDe(e) })))
-      }
-    />
-  )
-}
-
 export default function PanelTutor(props: { irA: (m: IdModo) => void; vista?: 'hoy' | 'foco' }) {
   // En la vista foco, #/foco/doc/<versión> abre un documento; el hash cambia al llegar desde el chat o Tus fuentes.
   const lee = () => (props.vista === 'foco' ? leerRutaDocumento(window.location.hash) : null)
@@ -1811,7 +1755,8 @@ export default function PanelTutor(props: { irA: (m: IdModo) => void; vista?: 'h
     return () => window.removeEventListener('hashchange', al)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.vista])
-  if (doc) return <PanelDocumento key={doc.version_id} versionId={doc.version_id} idea={doc.idea} irA={props.irA} />
+  // Un documento tuyo se lee, no se examina (ADR-0027): el PDF con sus páginas, o el texto entero.
+  if (doc) return <LectorDocumento key={doc.version_id} versionId={doc.version_id} />
   return <PanelTutorHoy {...props} />
 }
 

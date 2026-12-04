@@ -64,3 +64,13 @@ async def version_de_documento(version_id: int) -> tuple[str, str, str] | None:
         fila = (await s.execute(select(Documento.titulo, Version.texto, Version.estado).join(
             Version, Version.documento_id == Documento.id).where(Version.id == version_id))).first()
     return (fila[0], fila[1] or "", fila[2]) if fila else None
+
+
+async def fichero_de_version(version_id: int) -> tuple[str, str, str, str | None] | None:
+    """(título del documento, estado, huella del fichero original, su tipo) o None si la versión no existe."""
+    from magister.datos.fuentes import Documento, Version
+
+    async with nueva_sesion() as s:
+        fila = (await s.execute(select(Documento.titulo, Version.estado, Version.crudo_hash, Version.crudo_tipo).join(
+            Version, Version.documento_id == Documento.id).where(Version.id == version_id))).first()
+    return (fila[0], fila[1], fila[2], fila[3]) if fila else None

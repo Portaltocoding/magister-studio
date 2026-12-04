@@ -2308,6 +2308,8 @@ export const es = {
   'foco.doc.abrirAria': 'Abrir «{titulo}» en modo foco',
   'foco.doc.cargando': 'Abriendo el documento…',
   'foco.doc.noAbrir': 'No he podido abrir el documento: {motivo}',
+  'lector.pagina': 'Página {n} de {total}',
+  'lector.figura': 'Figura',
   'foco.doc.preparando': 'Estoy preparando las preguntas de este documento. Puedes ir leyendo: irán saliendo al final de cada idea.',
   'foco.doc.errorPreguntas': 'No he podido preparar las preguntas de este documento. Puedes leerlo igual.',
   'foco.doc.reintentar': 'Volver a intentarlo',

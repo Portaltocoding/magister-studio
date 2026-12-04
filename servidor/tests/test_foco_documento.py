@@ -161,6 +161,18 @@ async def test_el_documento_sale_con_la_forma_de_una_leccion(cliente) -> None:
     assert await cola.coger("prueba2") is None
 
 
+async def test_para_leer_sale_el_texto_entero_sin_pedir_preguntas(cliente) -> None:
+    vid = await _version()
+    r = await cliente.get(f"/api/foco/documento/{vid}/texto")
+    assert r.status_code == 200
+    assert r.json() == {"version_id": vid, "titulo": GUIA, "texto": CON_ENCABEZADOS}  # entero y literal, sin trocear
+    assert await cola.coger("prueba") is None  # leer no gasta cuota: no se encola ninguna comprobación
+    assert (await cliente.get("/api/foco/documento/99999/texto")).status_code == 404
+    assert (await cliente.get(f"/api/foco/documento/{await _version('  ', 'Vacio.pdf')}/texto")).status_code == 422
+    retirada = await _version("Texto.", "Viejo.pdf", estado="retirada")
+    assert (await cliente.get(f"/api/foco/documento/{retirada}/texto")).status_code == 404
+
+
 async def test_un_documento_que_no_existe_o_sin_texto(cliente) -> None:
     assert (await cliente.get("/api/foco/documento/99999")).status_code == 404
     vacio = await _version("  \n", "Vacio.pdf")

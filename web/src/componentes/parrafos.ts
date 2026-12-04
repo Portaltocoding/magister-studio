@@ -143,7 +143,7 @@ export function desplazarA(cuerpo: HTMLElement, top: number, ms = 420) {
 }
 
 // Si la unidad no se lee entera, la trae al 35 % de la zona.
-function asegurarVisible(el: HTMLElement, cuerpo: HTMLElement, ms = 420) {
+export function asegurarVisible(el: HTMLElement, cuerpo: HTMLElement, ms = 420) {
   const zona = cuerpo.getBoundingClientRect()
   const r = el.getBoundingClientRect()
   const destino = destinoScroll(r, zona, cuerpo.scrollTop, cuerpo.offsetHeight ? zona.height / cuerpo.offsetHeight : 1)

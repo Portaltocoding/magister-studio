@@ -10,12 +10,13 @@
 - `POST /api/foco/documento/{version_id}/preguntas`: vuelve a pedir las preguntas si el trabajo falló.
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field, field_validator
 
@@ -25,7 +26,9 @@ from magister.api.rutas_practica import MAX_RESPUESTA, _evento_nota, _limpiar, e
 from magister.cerebro.modelo import ErrorModelo, Turno, generar
 from magister.config import ajustes
 from magister.datos import preguntas_documento as dp
+from magister.fuentes import paginas as pg
 from magister.fuentes.ideas import Idea, cortar_en_ideas
+from magister.fuentes.ingesta import leer_crudo
 from magister.material import foco_documento as mat
 from magister.trabajos import preguntas_documento as job
 
@@ -53,6 +56,79 @@ async def _documento(version_id: int) -> tuple[str, str, str, list[Idea]]:
     if not ideas:
         raise HTTPException(422, "no he encontrado texto que estudiar en este documento")
     return titulo, texto, idioma, ideas
+
+
+# La maqueta de los últimos PDF abiertos, por la huella del fichero (no cambia nunca): pasar de página no la recalcula.
+_maquetas: dict[str, list[pg.Pagina]] = {}
+MAQUETAS_GUARDADAS = 8
+ESCALAS = (1.0, 1.5, 2.0, 3.0)
+
+
+async def _pdf(version_id: int) -> tuple[str, str, bytes | None]:
+    """(título, huella, bytes del PDF), o bytes None si el documento no es un PDF; el error HTTP que toque si no se puede."""
+    f = await dp.fichero_de_version(version_id)
+    if f is None or f[1] in ESTADOS_SIN_TEXTO:
+        raise HTTPException(404, "documento no encontrado")
+    titulo, _estado, huella, tipo = f
+    if tipo != "pdf":
+        return titulo, huella, None
+    try:
+        crudo = await asyncio.to_thread(leer_crudo, huella)
+    except OSError as e:
+        raise HTTPException(404, "el fichero original ya no está guardado") from e
+    return titulo, huella, crudo
+
+
+@rutas.get("/documento/{version_id}/paginas")
+async def paginas_para_leer(version_id: int) -> dict:
+    """El PDF para leerlo encima de sus páginas (ADR-0027): por página, su proporción y sus bloques en orden de lectura,
+    con su sitio en fracciones de la página (0 a 1). `pdf: false` si no es un PDF: entonces se lee el texto."""
+    titulo, huella, crudo = await _pdf(version_id)
+    if crudo is None:
+        return {"version_id": version_id, "titulo": titulo, "pdf": False, "paginas": []}
+    if huella not in _maquetas:
+        try:
+            maqueta = await asyncio.to_thread(pg.maqueta_pdf, crudo)
+        except Exception as e:  # noqa: BLE001  (un PDF roto se lee como texto)
+            registro.warning("no he podido maquetar el PDF de la versión %s: %s", version_id, e)
+            return {"version_id": version_id, "titulo": titulo, "pdf": False, "paginas": []}
+        while len(_maquetas) >= MAQUETAS_GUARDADAS:
+            _maquetas.pop(next(iter(_maquetas)))
+        _maquetas[huella] = maqueta
+    r = lambda x: round(x, 4)  # noqa: E731
+    return {
+        "version_id": version_id, "titulo": titulo, "pdf": True,
+        "paginas": [{"proporcion": r(p.alto / p.ancho), "bloques": [
+            {"x": r(b.x0 / p.ancho), "y": r(b.y0 / p.alto), "ancho": r((b.x1 - b.x0) / p.ancho), "alto": r((b.y1 - b.y0) / p.alto),
+             "tipo": b.tipo, "texto": b.texto} for b in p.bloques]} for p in _maquetas[huella]],
+    }
+
+
+@rutas.get("/documento/{version_id}/pagina/{n}")
+async def pagina_para_leer(version_id: int, n: int, escala: float = 2.0) -> Response:
+    """La página n (desde 1) como imagen, con sus diagramas. La escala se redondea a la permitida más cercana."""
+    _titulo, _huella, crudo = await _pdf(version_id)
+    if crudo is None:
+        raise HTTPException(404, "este documento no es un PDF")
+    cerca = min(ESCALAS, key=lambda e: abs(e - escala))
+    try:
+        png = await asyncio.to_thread(pg.pagina_png, crudo, n - 1, cerca)
+    except IndexError as e:
+        raise HTTPException(404, "esa página no existe") from e
+    # La versión no cambia nunca (otra versión, otro id): el navegador puede guardarla.
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=604800, immutable"})
+
+
+@rutas.get("/documento/{version_id}/texto")
+async def texto_para_leer(version_id: int) -> dict:
+    """El documento entero, tal cual, para leerlo seguido (ADR-0027): sin trocear en ideas ni pedir preguntas."""
+    v = await dp.version_de_documento(version_id)
+    if v is None or v[2] in ESTADOS_SIN_TEXTO:
+        raise HTTPException(404, "documento no encontrado")
+    titulo, texto, _ = v
+    if not texto.strip():
+        raise HTTPException(422, "este documento aún no tiene texto (puede que se esté procesando)")
+    return {"version_id": version_id, "titulo": titulo, "texto": texto}
 
 
 @rutas.get("/documento/{version_id}")
