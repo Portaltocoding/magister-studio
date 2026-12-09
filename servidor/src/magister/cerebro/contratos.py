@@ -37,6 +37,7 @@ class ResumenVersion:
     version_id: int
     titulo: str
     secciones: list[str] = field(default_factory=list)
+    paginas: int | None = None  # las del PDF o, en un texto, unas 3.000 letras por página: cuánto pesa el documento
 
 
 @dataclass(frozen=True)

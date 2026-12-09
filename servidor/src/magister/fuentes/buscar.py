@@ -159,6 +159,13 @@ registro = logging.getLogger("magister.buscar")
 MAX_APARTADOS_PDF = 40
 
 
+def _paginas(metadatos: dict, texto: str | None) -> int | None:
+    """Cuánto pesa un documento, en páginas: las del PDF o, si no tiene, unas 3.000 letras por página."""
+    if str(metadatos.get("paginas", "")).isdigit():
+        return int(metadatos["paginas"])
+    return max(1, round(len(texto) / 3000)) if texto else None
+
+
 async def _indice_guardado(version_id: int, metadatos: dict, crudo_hash: str | None) -> list[list]:
     """El índice del PDF que se guardó al extraerlo. Los subidos antes no lo tienen: se lee del original una vez y se
     guarda (también vacío, para no volver a abrir el PDF en cada turno). Nunca rompe el resumen."""
@@ -327,7 +334,7 @@ class BuscadorHibrido:
                     # Un libro con muchos apartados: mejor todos sus capítulos que los apartados de los primeros.
                     rutas = list(dict.fromkeys(apartados_de_indice(indice, niveles=1)))
             tope = MAX_APARTADOS_PDF if crudo_tipo == "pdf" and not _secciones_md else max_secciones
-            salida.append(ResumenVersion(vid, titulo, rutas[:tope]))
+            salida.append(ResumenVersion(vid, titulo, rutas[:tope], _paginas(metadatos or {}, texto)))
         return salida
 
     async def fragmentos_completos(self, version_ids: list[int], max_caracteres: int) -> list[Recuperado] | None:

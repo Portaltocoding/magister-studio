@@ -4,3 +4,4 @@ Para cada lección decide si hace falta buscar fuentes de fuera para estudiarla 
 - «imprescindible»: lo que cambia o caduca (versiones, precios, APIs recientes, protocolos vigentes); lo muy especializado; lo que exige cita (leyes, normas, artículos, datos); y el temario concreto de su curso o de su profesor. Por ejemplo: lo nuevo de la última versión de una librería, un artículo del Código Civil, primeros auxilios según el protocolo vigente, el temario de una asignatura con su profesor.
 - Ante la duda entre «no» y «conviene», elige «conviene»: no buscar cuando hacía falta es el fallo caro.
 - Si en las fuentes del alumno hay material suyo para esa lección (sus apuntes, el temario del profesor), nunca es «no».
+- Si lo cubren sus documentos, nunca es «imprescindible»: un capítulo o un apartado de lo que ha adjuntado o de sus fuentes ya es la fuente, así que es «conviene» y en `fuentes_por_que` dices de dónde sale («lo explica el capítulo 8 de tu manual»).

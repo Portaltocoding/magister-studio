@@ -39,7 +39,7 @@ async def resumen(buscador: Buscador | None, version_ids: list[int]) -> list[dic
     if buscador is None or not version_ids:
         return []
     try:
-        return [{"version_id": r.version_id, "titulo": r.titulo, "secciones": list(r.secciones)}
+        return [{"version_id": r.version_id, "titulo": r.titulo, "secciones": list(r.secciones), "paginas": r.paginas}
                 for r in await buscador.resumen_versiones(list(version_ids))]
     except Exception:  # noqa: BLE001  (sin esto el tutor contesta como antes)
         registro.warning("no se pudo leer el resumen de los adjuntos", exc_info=True)
@@ -87,7 +87,8 @@ def _documentos(resumen_: list[dict]) -> str:
     docs = []
     for d in resumen_:
         apartados = "; ".join(d.get("secciones") or [])
-        texto = f"Documento: {d['titulo']}" + (f". Apartados: {apartados}" if apartados else "")
+        paginas = f" ({d['paginas']} páginas)" if d.get("paginas") else ""
+        texto = f"Documento: {d['titulo']}{paginas}" + (f". Apartados: {apartados}" if apartados else "")
         docs.append(marcar_externo(texto, d["version_id"], "adjunto"))
     return "\n".join(docs)
 
