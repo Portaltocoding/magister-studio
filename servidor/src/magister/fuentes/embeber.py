@@ -8,6 +8,7 @@ import hashlib
 import math
 import re
 import threading
+from collections.abc import Callable
 from functools import cache
 
 from magister.config import ajustes
@@ -52,6 +53,17 @@ def contar_tokens(texto: str, modelo: str | None = None) -> int:
     return len(_tokenizador(modelo or ajustes.embeddings_modelo).encode(texto, add_special_tokens=False))
 
 
+def inicios_tokens(texto: str, modelo: str | None = None) -> list[int]:
+    """Dónde empieza cada token del texto (en caracteres), tokenizándolo una sola vez. Contar los de un tramo es
+    entonces restar posiciones: lo usa el troceador para no tokenizar 12 veces un libro entero."""
+    if ajustes.embeddings == "falso":
+        return [m.start() for m in re.finditer(r"\w+|[^\w\s]", texto)]
+    cod = _tokenizador(modelo or ajustes.embeddings_modelo)(
+        texto, add_special_tokens=False, return_offsets_mapping=True, verbose=False
+    )
+    return [ini for ini, _ in cod["offset_mapping"]]
+
+
 def _falso(texto: str) -> list[float]:
     v = [0.0] * DIMENSION
     for palabra in re.findall(r"\w+", texto.lower()):
@@ -61,13 +73,27 @@ def _falso(texto: str) -> list[float]:
     return [x / norma for x in v]
 
 
-def embeber(textos: list[str], tipo: str, params: dict | None = None) -> list[list[float]]:
-    """`tipo` es `pasaje` o `consulta`. Prefijos y modelo salen de la configuración del índice."""
+def embeber(textos: list[str], tipo: str, params: dict | None = None,
+            al_avanzar: Callable[[int, int], None] | None = None, tanda: int = 64) -> list[list[float]]:
+    """`tipo` es `pasaje` o `consulta`. Prefijos y modelo salen de la configuración del índice. Con `al_avanzar`, va
+    por tandas de `tanda` textos y tras cada una dice cuántos lleva de cuántos (un libro son ~1.000 trozos y minutos
+    de CPU: así se ve avanzar). Los vectores son los mismos."""
     params = params or {}
     prefijo = params.get("prefijo_pasaje", "passage: ") if tipo == "pasaje" else params.get("prefijo_consulta", "query: ")
     con_prefijo = [prefijo + t for t in textos]
     if ajustes.embeddings == "falso":
-        return [_falso(t) for t in textos]
-    modelo = _modelo(params.get("modelo", ajustes.embeddings_modelo))
-    vectores = modelo.encode(con_prefijo, batch_size=32, normalize_embeddings=params.get("normalizar", True))
-    return [list(map(float, v)) for v in vectores]
+        uno = lambda ts: [_falso(t[len(prefijo):]) for t in ts]  # noqa: E731
+    else:
+        modelo = _modelo(params.get("modelo", ajustes.embeddings_modelo))
+        normalizar = params.get("normalizar", True)
+
+        def uno(ts: list[str]) -> list[list[float]]:
+            return [list(map(float, v)) for v in modelo.encode(ts, batch_size=32, normalize_embeddings=normalizar)]
+
+    if al_avanzar is None:
+        return uno(con_prefijo)
+    vectores: list[list[float]] = []
+    for i in range(0, len(con_prefijo), tanda):
+        vectores += uno(con_prefijo[i : i + tanda])
+        al_avanzar(len(vectores), len(con_prefijo))
+    return vectores

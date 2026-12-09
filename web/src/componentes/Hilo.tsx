@@ -17,6 +17,7 @@ import { conMarcas } from './marcas.ts'
 import Valorar from './Valorar.tsx'
 import Acciones, { type AccionArnes } from './Acciones.tsx'
 import { ACEPTA, type Adjunto } from './usarAdjuntos.ts'
+import { textoDeAvance } from './adjuntosPuro.ts'
 import { BotonGuardar, GuardarMarcado, usarGuardadas } from './GuardarNota.tsx'
 import { demasiadoLargo, largoMensaje, LIMITE_MENSAJE } from './turnos.ts'
 import DocumentoChatTarjeta from './DocumentoChat.tsx'
@@ -417,7 +418,10 @@ export default function Hilo({
                   {a.estado === 'listo' ? '✓' : a.estado === 'error' ? '!' : '…'}
                 </span>
                 <span className="adjunto-nombre">{a.nombre}</span>
-                <small>{estadoAdjunto(a.estado)}{a.estado === 'error' && a.detalle ? `: ${a.detalle}` : ''}</small>
+                <small>
+                  {(a.estado === 'indexando' && textoDeAvance(a.progreso)) || estadoAdjunto(a.estado)}
+                  {a.estado === 'error' && a.detalle ? `: ${a.detalle}` : ''}
+                </small>
                 {alQuitarAdjunto && (
                   <button type="button" aria-label={t('hilo.quitar', { nombre: a.nombre })} onClick={() => alQuitarAdjunto(a.id)}>
                     ×

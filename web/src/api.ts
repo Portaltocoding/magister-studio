@@ -1,5 +1,6 @@
 // El único fichero de la página que sabe cómo habla la API.
 // Todas las URL son relativas: el proxy (Vite, Caddy o Electron) las lleva a la API.
+import type { Avance } from './componentes/adjuntosPuro.ts'
 import { DICCIONARIOS, t } from './i18n/i18n.ts'
 import { textoValidacion } from './componentes/errores.ts'
 import { esErrorDeCuenta, EVENTO_CUENTA_CAIDA, type EstadoBienvenida } from './componentes/bienvenida.ts'
@@ -529,6 +530,8 @@ export interface VersionInfo {
   extractor: string | null
   duplicado_de: number | null
   ingerida_en: string | null
+  // Por dónde va mientras se lee (solo en `/api/versiones/{id}`; null si no se está leyendo en esta API).
+  progreso?: Avance | null
   // De dónde vino: «research» si lo propuso la búsqueda de una lección (y si entró solo), null si lo subiste tú.
   origen?: 'research' | null
   automatica?: boolean

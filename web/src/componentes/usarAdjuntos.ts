@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t, type Clave } from '../i18n/i18n.ts'
-import { clasificar, type Rechazo } from './adjuntosPuro.ts'
+import { clasificar, type Avance, type Rechazo } from './adjuntosPuro.ts'
 import { crearFuente, listarDocumentos, listarFuentes, pedir, subirFichero, type VersionInfo } from '../api.ts'
 
 const verVersion = (vid: number) => pedir<VersionInfo & { fragmentos: number }>(`/api/versiones/${vid}`)
@@ -15,6 +15,7 @@ export interface Adjunto {
   version_id: number | null
   estado: 'subiendo' | 'indexando' | 'listo' | 'error'
   detalle?: string
+  progreso?: Avance | null // mientras se lee: en cola, troceando, «340 de 1.035»…
 }
 
 const FUENTE = 'Adjuntos del chat'
@@ -97,10 +98,10 @@ export function usarAdjuntos(temaId: number | null = null) {
             if (!v) return x
             x = { ...x, version_id: v.id } // la que sigue viva: es la que ve el tutor
           }
-          if (v.estado === 'lista') return { ...x, estado: 'listo' }
+          if (v.estado === 'lista') return { ...x, estado: 'listo', progreso: null }
           if (v.estado === 'cuarentena' || v.estado === 'retirada')
-            return { ...x, estado: 'error', detalle: v.motivo ?? 'No se pudo leer' }
-          return x
+            return { ...x, estado: 'error', detalle: v.motivo ?? 'No se pudo leer', progreso: null }
+          return { ...x, progreso: v.progreso ?? null }
         }),
       )
     }, 2500)

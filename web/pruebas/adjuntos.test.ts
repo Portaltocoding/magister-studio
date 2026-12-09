@@ -51,3 +51,18 @@ test('la espera se corta al parar, con el mismo AbortError que una respuesta cor
   await assert.rejects(espera, (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
   await assert.rejects(pausa(10_000, c.signal), (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
 })
+
+// El avance de cada adjunto mientras se lee (el servidor lo da con la versión): nunca un «leyéndolo…» mudo.
+test('el chip dice por dónde va la lectura', async () => {
+  const { textoDeAvance } = await import('../src/componentes/adjuntosPuro.ts')
+  const a = (etapa: 'cola' | 'texto' | 'troceando' | 'vectores', hechos: number | null = null, total: number | null = null, segundos = 0) =>
+    textoDeAvance({ etapa, hechos, total, segundos })
+  assert.equal(textoDeAvance(null), null)
+  assert.equal(textoDeAvance(undefined), null)
+  assert.equal(a('cola'), 'en cola')
+  assert.equal(a('texto'), 'sacando el texto…')
+  assert.equal(a('troceando'), 'troceando…')
+  assert.equal(a('vectores', 0, 1035, 3), 'leyendo 0 de 1.035…')
+  assert.equal(a('vectores', 340, 1035, 60), 'leyendo 340 de 1.035 · quedan unos 2 min')
+  assert.equal(a('vectores', 1000, 1035, 60), 'leyendo 1.000 de 1.035 · menos de un minuto')
+})

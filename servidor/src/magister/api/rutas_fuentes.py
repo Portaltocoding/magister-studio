@@ -15,7 +15,7 @@ from magister.datos import repositorio_fuentes as rf
 from magister.datos.fuentes import Documento, Fragmento, Fuente, Version
 from magister.datos.sesion import sesion_por_peticion
 from magister.flujo.comun import idioma_del_alumno
-from magister.fuentes import ingesta
+from magister.fuentes import ingesta, progreso
 from magister.fuentes.buscar import BuscadorHibrido
 from magister.fuentes.extraer import FormatoNoAdmitido, tipo_de
 
@@ -141,7 +141,8 @@ async def ver_version(vid: int, s: AsyncSession = Depends(sesion_por_peticion)) 
     if v is None:
         raise HTTPException(404, "versión no encontrada")
     n = len((await s.scalars(select(Fragmento.id).where(Fragmento.version_id == vid))).all())
-    return {**_version(v), "fragmentos": n}
+    # Por dónde va mientras se lee (en la memoria de la API; `None` si no se está leyendo aquí).
+    return {**_version(v), "fragmentos": n, "progreso": progreso.leer(vid)}
 
 
 @rutas.get("/versiones/{vid}/original")

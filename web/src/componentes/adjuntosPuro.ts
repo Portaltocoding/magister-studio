@@ -1,3 +1,5 @@
+import { idiomaActual, t } from '../i18n/i18n.ts'
+
 // La parte pura de adjuntar en Estudio libre: qué ficheros se aceptan y por qué se rechaza cada otro. Así un clic que
 // no puede adjuntar lo dice con palabras, nunca se queda en silencio.
 
@@ -69,3 +71,28 @@ export const pausa = (ms: number, signal: AbortSignal) =>
     }
     signal.addEventListener('abort', alParar, { once: true })
   })
+
+// Por dónde va la lectura de un adjunto, como la da el servidor con la versión (`progreso`); null si no lo sabe (la
+// API se reinició o lo indexa otro proceso) y el chip dice lo de siempre.
+export interface Avance {
+  etapa: 'cola' | 'texto' | 'troceando' | 'vectores'
+  hechos: number | null
+  total: number | null
+  segundos: number // desde que empezó la etapa
+}
+
+// A mano: en es-ES, toLocaleString no agrupa los números de cuatro cifras (1035, no 1.035).
+const miles = (x: number) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, idiomaActual() === 'en' ? ',' : '.')
+
+// «leyendo 340 de 1.035 · quedan unos 2 min»: lo que queda sale del ritmo de esta etapa, y no se dice hasta que hay
+// algo hecho con qué medirlo.
+export function textoDeAvance(a: Avance | null | undefined): string | null {
+  if (!a) return null
+  if (a.etapa !== 'vectores' || a.total == null) return t(`hilo.adj.avance.${a.etapa}`)
+  const hechos = a.hechos ?? 0
+  const vars = { hechos: miles(hechos), total: miles(a.total) }
+  if (hechos <= 0 || a.segundos <= 0) return t('hilo.adj.avance.vectores', vars)
+  const resto = (a.segundos / hechos) * (a.total - hechos)
+  if (resto < 60) return t('hilo.adj.avance.casi', vars)
+  return t('hilo.adj.avance.quedan', { ...vars, min: String(Math.round(resto / 60)) })
+}

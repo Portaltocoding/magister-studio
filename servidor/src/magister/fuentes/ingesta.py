@@ -20,6 +20,7 @@ from magister.datos import repositorio_fuentes as rf
 from magister.datos.fuentes import Documento, Fragmento, Fuente, Version
 from magister.datos.sesion import nueva_sesion
 from magister.fuentes import duplicados as dup
+from magister.fuentes import progreso
 from magister.fuentes.embeber import embeber
 from magister.fuentes.extraer import (FORMATOS, PREFIJO_EQUIVOCADO, FormatoEquivocado, FormatoNoAdmitido, extraer_bytes,
                                       tipo_de)
@@ -245,7 +246,9 @@ async def recibir(fuente_id: int, crudo: bytes, nombre: str, uri: str, tema_id: 
         )
         s.add(v)
         await s.flush()
-        return v.id
+        vid = v.id
+    progreso.marcar(vid, "cola")  # el chat ya puede decir «en cola» antes de que el bucle la vea
+    return vid
 
 
 async def procesar_recibida(version_id: int) -> None:
@@ -255,6 +258,20 @@ async def procesar_recibida(version_id: int) -> None:
             return
         doc = await s.get(Documento, v.documento_id)
         crudo_hash, tipo, nombre = v.crudo_hash, v.crudo_tipo, v.metadatos.get("nombre", "documento")
+    progreso.marcar(version_id, "texto")
+    try:
+        await _sacar_texto(version_id, doc, crudo_hash, tipo, nombre)
+    finally:
+        # Si se queda pendiente, espera a que la indexen; si no (cuarentena, repetida o un fallo), ya no hay avance.
+        async with nueva_sesion() as s:
+            v = await s.get(Version, version_id)
+        if v is not None and v.estado == "pendiente":
+            progreso.marcar(version_id, "cola")
+        else:
+            progreso.quitar(version_id)
+
+
+async def _sacar_texto(version_id: int, doc, crudo_hash: str, tipo: str | None, nombre: str) -> None:
     try:
         crudo = await asyncio.to_thread(leer_crudo, crudo_hash)
         e, h, problemas, firma = await asyncio.to_thread(_preparar, crudo, nombre, tipo)
@@ -306,11 +323,16 @@ async def indexar_version(version_id: int, nombre_config: str | None = None) -> 
         if conf is None:
             raise RuntimeError("no hay configuración del índice activa")
         texto, titulo, tipo, params, config_id = v.texto, doc.titulo, fuente.tipo, conf.params, conf.id
+    progreso.marcar(version_id, "troceando")
     trozos = await asyncio.to_thread(trocear, texto, titulo, tipo, params)
     # Un trozo que repite las palabras de otro del mismo documento no se indexa: un fichero de relleno no ocupa
     # todos los huecos de una búsqueda (el `orden` sigue siendo el del documento, con huecos).
     trozos = [trozos[i] for i in dup.sin_repetir([t.texto for t in trozos])]
-    vectores = await asyncio.to_thread(embeber, [t.texto_indexado for t in trozos], "pasaje", params) if trozos else []
+    progreso.marcar(version_id, "vectores", 0, len(trozos))
+    vectores = await asyncio.to_thread(
+        embeber, [t.texto_indexado for t in trozos], "pasaje", params,
+        lambda hechos, total: progreso.marcar(version_id, "vectores", hechos, total),
+    ) if trozos else []
     async with nueva_sesion() as s, s.begin():
         # La fila se bloquea y se vuelve a mirar: si otro la indexó mientras troceábamos, no se repite.
         v = await s.get(Version, version_id, with_for_update=True, populate_existing=True)
@@ -335,6 +357,7 @@ async def indexar_version(version_id: int, nombre_config: str | None = None) -> 
         )
         if nombre_config is None:
             await s.execute(update(Version).where(Version.id == version_id).values(estado="lista"))
+    progreso.quitar(version_id)
     registro.info("versión %s: %d fragmentos en %.1f s", version_id, len(trozos), time.perf_counter() - t0)
     return len(trozos)
 
@@ -424,6 +447,11 @@ async def procesar_pendientes(al_quedar_lista=None) -> int:
     hechas = 0
     async with nueva_sesion() as s:
         recibidas = await rf.versiones_por_estado(s, "recibida")
+        en_espera = await rf.versiones_por_estado(s, "pendiente")
+    # Todo lo que esta pasada va a tocar se ve «en cola» desde ya (lo que llega a media pasada ya lo marcó `recibir`).
+    for vid in [*recibidas, *en_espera]:
+        if progreso.leer(vid) is None:
+            progreso.marcar(vid, "cola")
     for vid in recibidas:
         await procesar_recibida(vid)
         hechas += 1
@@ -435,6 +463,7 @@ async def procesar_pendientes(al_quedar_lista=None) -> int:
             await indexar_version(vid)
         except Exception as ex:  # noqa: BLE001
             registro.exception("no se pudo indexar la versión %s", vid)
+            progreso.quitar(vid)
             async with nueva_sesion() as s, s.begin():
                 await s.execute(update(Version).where(Version.id == vid).values(estado="cuarentena", motivo=f"no se pudo indexar: {ex}"))
             continue
