@@ -17,16 +17,17 @@ NODE_VERSION=22.12.0
 PANDOC_VERSION=3.6.1
 POPPLER_VERSION=24.08.0-0
 GIT_VERSION=2.47.1
-# ffmpeg: release con fecha de BtbN (inmutable), no «latest».
-FFMPEG_TAG=autobuild-2026-11-19-12-39
-FFMPEG_ZIP=ffmpeg-N-129130-gcd39c36377-win64-gpl.zip
+# ffmpeg: versión numerada de gyan.dev (GyanD/codexffmpeg), que se queda publicada. Las de BtbN con fecha se borran
+# a las pocas semanas: la del 19-11-2026 ya no estaba el 09-12 y el paquete de Windows de la v1.2.0 falló.
+FFMPEG_VERSION=9.1
+FFMPEG_ZIP=ffmpeg-$FFMPEG_VERSION-essentials_build.zip
 
 # SHA-256 esperados, uno por pieza. Si una pieza cambia (otra versión), hay que actualizar aquí su suma.
 #   «publisher»: suma publicada por quien la distribuye; «calculada»: la sacamos al descargar la pieza una vez
 #   en una máquina de confianza (la fuente no publica suma), así que fija la pieza pero no la autentica de origen.
 SHA_PG=6a1bfb6435b13d9563ae481445c70ac2a19846bd8a430b12903b408eec300f9b          # calculada (EDB no publica SHA-256)
 PGVECTOR_COMMIT=2627c5ff775ae6d7aef0c430121ccf857842d2f2                          # commit de la etiqueta v0.8.0 (API de GitHub)
-SHA_FFMPEG=031313713513cee07de80a0ef27698d90bda703eab3bf09044a4fcb9a21aeb4e       # publisher: digest del asset en la release de GitHub
+SHA_FFMPEG=b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd       # publisher: digest del asset en la release de GitHub
 SHA_PIPER=f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea        # calculada (la release no publica suma)
 SHA_VOZ_SHARVARD_ONNX=40febfb1679c69a4505ff311dc136e121e3419a13a290ef264fdf43ddedd0fb1       # calculada (revisión fija de Hugging Face)
 SHA_VOZ_SHARVARD_JSON=7438c9b699c72b0c3388dae1b68d3f364dc66a2150fe554a1c11f03372957b2c        # calculada
@@ -81,8 +82,8 @@ PGPASSWORD=prueba "$out/postgres/bin/psql.exe" -h 127.0.0.1 -p 5499 -U magister 
 "$out/postgres/bin/pg_ctl.exe" stop -D "$prueba" -m fast >/dev/null
 rm -rf "$prueba"
 
-# --- ffmpeg (build GPL de BtbN: trae libx264, que usa el montaje de vídeos) ---
-bajar "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FFMPEG_TAG/$FFMPEG_ZIP" "$tmp/ffmpeg.zip" "$SHA_FFMPEG"
+# --- ffmpeg (build «essentials» de gyan.dev, GPL: trae libx264, que usa el montaje de vídeos) ---
+bajar "https://github.com/GyanD/codexffmpeg/releases/download/$FFMPEG_VERSION/$FFMPEG_ZIP" "$tmp/ffmpeg.zip" "$SHA_FFMPEG"
 7z x -y -o"$tmp/ffmpeg" "$tmp/ffmpeg.zip" >/dev/null
 mkdir -p "$out/ffmpeg"
 cp "$tmp"/ffmpeg/*/bin/ffmpeg.exe "$out/ffmpeg/"

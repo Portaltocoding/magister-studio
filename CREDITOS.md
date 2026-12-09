@@ -15,7 +15,7 @@ el dibujo de Leonardo da Vinci calcado en líneas. Vectorización de Transoxsian
 
 - [PostgreSQL](https://www.postgresql.org/) 16, binarios portables de EDB: licencia PostgreSQL (permisiva). Sin pgAdmin ni documentación.
 - [pgvector](https://github.com/pgvector/pgvector) 0.8.0, construido en CI con MSVC: licencia PostgreSQL.
-- [ffmpeg](https://ffmpeg.org/) (compilación GPL de [BtbN](https://github.com/BtbN/FFmpeg-Builds), con libx264): licencia GPL v3. Solo el ejecutable `ffmpeg.exe`, sin modificar; fuentes en <https://github.com/BtbN/FFmpeg-Builds> y <https://ffmpeg.org/download.html>. Magister lo lanza como programa aparte.
+- [ffmpeg](https://ffmpeg.org/) (compilación «essentials» GPL de [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), con libx264): licencia GPL v3. Solo el ejecutable `ffmpeg.exe`, sin modificar; fuentes en <https://github.com/GyanD/codexffmpeg> y <https://ffmpeg.org/download.html>. Magister lo lanza como programa aparte.
 - [Piper](https://github.com/rhasspy/piper) 2023.11.14-2 para Windows y las voces `es_ES-davefx-medium` y `es_ES-sharvard-medium`: ver más abajo.
 - [uv](https://github.com/astral-sh/uv) 0.13.6: licencia MIT o Apache 2.0.
 - [Node.js](https://nodejs.org/) 22: licencia MIT (con las de sus dependencias incluidas).
