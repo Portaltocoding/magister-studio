@@ -119,11 +119,53 @@ def extraer_pdf(crudo: bytes, nombre: str, max_paginas: int | None = None) -> Ex
         if t.strip():
             con_texto += 1
         paginas.append(t)
-    meta = {k: str(v) for k, v in (doc.metadata or {}).items() if v}
+    meta: dict = {k: str(v) for k, v in (doc.metadata or {}).items() if v}
     meta.update({"paginas": str(doc.page_count), "paginas_con_texto": str(con_texto)})
+    if indice := _indice(doc):
+        meta["indice"] = indice
     titulo = meta.get("title") or Path(nombre.split("?")[0]).stem
     texto = "\n\n".join(p.strip("\n") for p in paginas)
     return Extraido(crudo, texto, meta, f"pymupdf {pymupdf.__version__}", titulo, paginas)
+
+
+def _indice(doc) -> list[list]:
+    """Los marcadores del PDF como [nivel, título]: el índice de un libro, que el texto extraído no trae como
+    encabezados. Vacío si el PDF no tiene."""
+    # Sin la viñeta que algunos PDF ponen delante («- 1.1. INTRODUCCIÓN»).
+    limpio = (" ".join(str(t).split()).lstrip("-–•· ").strip() for _, t, *_ in doc.get_toc())
+    return [[int(n), t] for (n, *_), t in zip(doc.get_toc(), limpio, strict=True) if t]
+
+
+def indice_de_pdf(crudo: bytes) -> list[list]:
+    """El índice de un PDF ya guardado (los subidos antes de que se guardara al extraer)."""
+    import pymupdf
+
+    with pymupdf.open(stream=crudo, filetype="pdf") as doc:
+        return _indice(doc)
+
+
+# Lo que hay en el índice de un libro y no es contenido (ya normalizado, sin tildes ni mayúsculas).
+_PRELIMINARES_INDICE = {"portada", "front cover", "cover", "contraportada", "back cover", "creditos", "pagina de creditos",
+                 "derechos de autor", "pagina de derechos de autor", "copyright", "dedicatoria", "indice",
+                 "indice de contenidos", "indice general", "contenido", "contenidos", "contents", "table of contents",
+                 "sumario", "problemas y ejercicios", "soluciones de problemas y ejercicios", "ejercicios",
+                 "soluciones", "apendice", "titulos relacionados"}
+
+
+def apartados_de_indice(indice: list[list], niveles: int = 2) -> list[str]:
+    """Los apartados de un índice de PDF como los de un Markdown: «Capítulo» y «Capítulo > Apartado», hasta `niveles`,
+    sin portada, créditos, el propio índice, los ejercicios de cada capítulo ni la bibliografía. Puro."""
+    from magister.fuentes.trocear import SECCIONES_FUERA, normalizar_encabezado
+
+    fuera = _PRELIMINARES_INDICE | set(SECCIONES_FUERA)  # también la bibliografía, como al trocear
+    salida: list[str] = []
+    ruta: list[tuple[int, str]] = []
+    for nivel, titulo in indice:
+        ruta = [r for r in ruta if r[0] < nivel] + [(nivel, titulo)]
+        if nivel > niveles or normalizar_encabezado(titulo) in fuera:
+            continue
+        salida.append(" > ".join(t for _, t in ruta[:niveles]))
+    return salida
 
 
 def _pdf(crudo: bytes, nombre: str) -> Extraido:

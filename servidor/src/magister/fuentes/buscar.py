@@ -7,6 +7,7 @@ consulta, conservando el orden de la fusión.
 """
 
 import asyncio
+import logging
 import math
 import re
 import time
@@ -16,11 +17,12 @@ from sqlalchemy import text
 
 from magister.cerebro.contratos import Consulta, Filtros, Recuperado, ResultadoBusqueda, ResumenVersion
 from magister.datos import repositorio_fuentes as rf
-from magister.datos.fuentes import Busqueda
+from magister.datos.fuentes import Busqueda, Version
 from magister.datos.sesion import nueva_sesion
 from magister.config import ajustes
 from magister.fuentes import duplicados as dup
 from magister.fuentes.embeber import embeber, modelo_listo
+from magister.fuentes.extraer import apartados_de_indice, indice_de_pdf
 from magister.fuentes.fusion import rrf
 from magister.fuentes.reranker import reordenar
 
@@ -152,6 +154,33 @@ def _como_recuperados(pares: list[tuple[int, float]]) -> list[Recuperado]:
     return [Recuperado(fid, n, p, "", "", "", "", 0) for n, (fid, p) in enumerate(pares, start=1)]
 
 
+registro = logging.getLogger("magister.buscar")
+# Apartados del índice de un libro en PDF que ve el tutor: las partes y capítulos de un manual de 15 capítulos caben.
+MAX_APARTADOS_PDF = 40
+
+
+async def _indice_guardado(version_id: int, metadatos: dict, crudo_hash: str | None) -> list[list]:
+    """El índice del PDF que se guardó al extraerlo. Los subidos antes no lo tienen: se lee del original una vez y se
+    guarda (también vacío, para no volver a abrir el PDF en cada turno). Nunca rompe el resumen."""
+    if "indice" in metadatos:
+        return metadatos["indice"] or []
+    if not crudo_hash:
+        return []
+    try:
+        from magister.fuentes.ingesta import leer_crudo
+
+        crudo = await asyncio.to_thread(leer_crudo, crudo_hash)
+        indice = await asyncio.to_thread(indice_de_pdf, crudo)
+        async with nueva_sesion() as s, s.begin():
+            v = await s.get(Version, version_id, with_for_update=True)
+            if v is not None:
+                v.metadatos = {**(v.metadatos or {}), "indice": indice}
+    except Exception:  # noqa: BLE001  (sin índice, el resumen dice lo de antes: el título)
+        registro.warning("no se pudo leer el índice del PDF de la versión %s", version_id, exc_info=True)
+        return []
+    return indice
+
+
 class BuscadorHibrido:
     """Cumple `cerebro.contratos.Buscador`. Deja una traza en `busquedas` en cada llamada."""
 
@@ -266,29 +295,39 @@ class BuscadorHibrido:
         salida = "\n".join(lineas)
         return salida[:max_caracteres]
 
-    async def resumen_versiones(self, version_ids: list[int], max_secciones: int = 12) -> list[ResumenVersion]:
+    async def resumen_versiones(self, version_ids: list[int], max_secciones: int = 30) -> list[ResumenVersion]:
         """Título y apartados (encabezados, hasta dos niveles) de cada versión, en el orden pedido. Funciona también con
-        una versión que aún se está indexando (si ya tiene texto)."""
+        una versión que aún se está indexando (si ya tiene texto). Un PDF no tiene encabezados en su texto: sus
+        apartados salen de su índice (los marcadores), así el tutor ve los capítulos de un libro y no solo su título."""
         from magister.fuentes.trocear import _secciones
 
         if not version_ids:
             return []
-        sql = text("select v.id, d.titulo, v.texto from versiones v join documentos d on d.id = v.documento_id "
-                   "where v.id = any(:ids)")
+        sql = text("select v.id, d.titulo, v.texto, v.metadatos, v.crudo_hash, v.crudo_tipo from versiones v "
+                   "join documentos d on d.id = v.documento_id where v.id = any(:ids)")
         async with nueva_sesion() as s:
             filas = {r[0]: r for r in (await s.execute(sql, {"ids": list(version_ids)})).all()}
         salida: list[ResumenVersion] = []
         for vid in version_ids:
             if vid not in filas:
                 continue
-            _, titulo, texto = filas[vid]
+            _, titulo, texto, metadatos, crudo_hash, crudo_tipo = filas[vid]
             rutas: list[str] = []
+            _secciones_md = False
             for _i, _f, ruta in _secciones(texto or ""):
                 if ruta:
+                    _secciones_md = True
                     r = " > ".join(ruta[:2])
                     if r not in rutas:
                         rutas.append(r)
-            salida.append(ResumenVersion(vid, titulo, rutas[:max_secciones]))
+            if not rutas and crudo_tipo == "pdf":
+                indice = await _indice_guardado(vid, metadatos or {}, crudo_hash)
+                rutas = list(dict.fromkeys(apartados_de_indice(indice)))
+                if len(rutas) > MAX_APARTADOS_PDF:
+                    # Un libro con muchos apartados: mejor todos sus capítulos que los apartados de los primeros.
+                    rutas = list(dict.fromkeys(apartados_de_indice(indice, niveles=1)))
+            tope = MAX_APARTADOS_PDF if crudo_tipo == "pdf" and not _secciones_md else max_secciones
+            salida.append(ResumenVersion(vid, titulo, rutas[:tope]))
         return salida
 
     async def fragmentos_completos(self, version_ids: list[int], max_caracteres: int) -> list[Recuperado] | None:
