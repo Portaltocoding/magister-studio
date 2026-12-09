@@ -27,6 +27,9 @@ def test_el_planificador_decide_la_base_y_no_lo_pregunta():
     texto = cargar("planificar").texto
     assert "qué documentos son la base" in texto
     assert "nunca le preguntes cuál es más importante" in texto
+    # Qué entra en el examen no sale de qué documento es más corto: si no lo ha dicho, entra todo y lo dice.
+    assert "lo que entra lo marcan los apuntes" not in texto
+    assert "si no lo ha dicho, el plan cubre todo lo de sus documentos" in texto
     # Lo que cubren sus documentos no se marca como «hay que buscar fuera».
     assert "Si lo cubren sus documentos, nunca es «imprescindible»" in cargar("planificar").texto
 
