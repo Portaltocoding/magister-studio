@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -308,15 +308,34 @@ async def _sacar_texto(version_id: int, doc, crudo_hash: str, tipo: str | None, 
 # De pendiente a lista: trocear, embeber e insertar fragmentos en la misma transacción.
 
 
-async def indexar_version(version_id: int, nombre_config: str | None = None) -> int:
-    """Idempotente: la indexan el bucle de fondo de la API y la orden `magister indexar`, a veces a la vez. Sin
-    `nombre_config` solo indexa lo que sigue «pendiente»; con él (reindexar con otra configuración), sustituye los
-    fragmentos de esa configuración. Nunca deja dos copias de (versión, configuración)."""
+@dataclass
+class _Indexando:
+    """Una versión troceada cuyos vectores se van calculando por tandas (en memoria hasta guardarlos todos juntos)."""
+
+    version_id: int
+    nombre_config: str | None
+    config_id: int
+    params: dict
+    trozos: list
+    vectores: list = field(default_factory=list)
+    t0: float = 0.0
+
+    @property
+    def faltan(self) -> int:
+        return len(self.trozos) - len(self.vectores)
+
+
+# Trozos por turno: unos 5 s de CPU. Tras cada tanda se mira si ha llegado algo y sigue el que tenga menos por hacer.
+TANDA = 32
+
+
+async def _preparar_indexado(version_id: int, nombre_config: str | None = None) -> _Indexando | None:
+    """Lee y trocea la versión (aún sin vectores); None si ya no hay nada que indexar."""
     t0 = time.perf_counter()
     async with nueva_sesion() as s:
         v = await s.get(Version, version_id)
         if v is None or v.texto is None or (nombre_config is None and v.estado != "pendiente"):
-            return 0
+            return None
         doc = await s.get(Documento, v.documento_id)
         fuente = await s.get(Fuente, doc.fuente_id)
         conf = await rf.configuracion(s, nombre_config)
@@ -329,14 +348,24 @@ async def indexar_version(version_id: int, nombre_config: str | None = None) -> 
     # todos los huecos de una búsqueda (el `orden` sigue siendo el del documento, con huecos).
     trozos = [trozos[i] for i in dup.sin_repetir([t.texto for t in trozos])]
     progreso.marcar(version_id, "vectores", 0, len(trozos))
-    vectores = await asyncio.to_thread(
-        embeber, [t.texto_indexado for t in trozos], "pasaje", params,
-        lambda hechos, total: progreso.marcar(version_id, "vectores", hechos, total),
-    ) if trozos else []
+    return _Indexando(version_id, nombre_config, config_id, params, trozos, t0=t0)
+
+
+async def _embeber_tanda(p: _Indexando) -> None:
+    """Los vectores de la siguiente tanda de trozos de `p`."""
+    textos = [t.texto_indexado for t in p.trozos[len(p.vectores) : len(p.vectores) + TANDA]]
+    p.vectores += await asyncio.to_thread(embeber, textos, "pasaje", p.params)
+    progreso.marcar(p.version_id, "vectores", len(p.vectores), len(p.trozos))
+
+
+async def _guardar_indexado(p: _Indexando) -> int:
+    """Fragmentos y vectores en la misma transacción; la versión queda lista (sin `nombre_config`)."""
+    version_id, config_id, nombre_config, trozos, vectores = p.version_id, p.config_id, p.nombre_config, p.trozos, p.vectores
     async with nueva_sesion() as s, s.begin():
         # La fila se bloquea y se vuelve a mirar: si otro la indexó mientras troceábamos, no se repite.
         v = await s.get(Version, version_id, with_for_update=True, populate_existing=True)
         if v is None or (nombre_config is None and v.estado != "pendiente"):
+            progreso.quitar(version_id)
             return 0
         await rf.borrar_fragmentos(s, version_id, config_id)
         await rf.insertar_fragmentos(
@@ -358,8 +387,21 @@ async def indexar_version(version_id: int, nombre_config: str | None = None) -> 
         if nombre_config is None:
             await s.execute(update(Version).where(Version.id == version_id).values(estado="lista"))
     progreso.quitar(version_id)
-    registro.info("versión %s: %d fragmentos en %.1f s", version_id, len(trozos), time.perf_counter() - t0)
+    registro.info("versión %s: %d fragmentos en %.1f s", version_id, len(trozos), time.perf_counter() - p.t0)
     return len(trozos)
+
+
+async def indexar_version(version_id: int, nombre_config: str | None = None) -> int:
+    """Idempotente: la indexan el bucle de fondo de la API y la orden `magister indexar`, a veces a la vez. Sin
+    `nombre_config` solo indexa lo que sigue «pendiente»; con él (reindexar con otra configuración), sustituye los
+    fragmentos de esa configuración. Nunca deja dos copias de (versión, configuración). De un tirón: el bucle de
+    fondo no la usa, reparte turnos (`procesar_pendientes`)."""
+    p = await _preparar_indexado(version_id, nombre_config)
+    if p is None:
+        return 0
+    while p.faltan:
+        await _embeber_tanda(p)
+    return await _guardar_indexado(p)
 
 
 # Lo que se queda a medias: qué pasó, dicho en claro, y si «Reintentar» puede arreglarlo.
@@ -442,36 +484,71 @@ async def reintentar_version(version_id: int) -> str:
         return destino
 
 
-async def procesar_pendientes(al_quedar_lista=None) -> int:
-    """Una pasada: recibidas → pendiente/cuarentena, pendientes → lista. Devuelve cuántas tocó."""
+# Lo que se está indexando en este proceso, a medias entre tandas.
+_indexando: dict[int, _Indexando] = {}
+
+
+async def _a_cuarentena(vid: int, ex: Exception) -> None:
+    registro.exception("no se pudo indexar la versión %s", vid)
+    _indexando.pop(vid, None)
+    progreso.quitar(vid)
+    async with nueva_sesion() as s, s.begin():
+        await s.execute(update(Version).where(Version.id == vid).values(estado="cuarentena", motivo=f"no se pudo indexar: {ex}"))
+
+
+async def _un_turno(al_quedar_lista) -> tuple[int, bool]:
+    """Lo nuevo (sacar el texto y trocear, que son segundos) y una tanda de vectores del documento al que le falta
+    menos: un libro no hace esperar a un apunte que llega mientras se lee. Devuelve (versiones hechas, hubo trabajo)."""
     hechas = 0
     async with nueva_sesion() as s:
         recibidas = await rf.versiones_por_estado(s, "recibida")
-        en_espera = await rf.versiones_por_estado(s, "pendiente")
-    # Todo lo que esta pasada va a tocar se ve «en cola» desde ya (lo que llega a media pasada ya lo marcó `recibir`).
+        en_espera = [v for v in await rf.versiones_por_estado(s, "pendiente") if v not in _indexando]
     for vid in [*recibidas, *en_espera]:
         if progreso.leer(vid) is None:
             progreso.marcar(vid, "cola")
     for vid in recibidas:
         await procesar_recibida(vid)
         hechas += 1
-    async with nueva_sesion() as s:
-        pendientes = await rf.versiones_por_estado(s, "pendiente")
-    listas: list[int] = []
-    for vid in pendientes:
+    if recibidas:
+        async with nueva_sesion() as s:
+            en_espera = [v for v in await rf.versiones_por_estado(s, "pendiente") if v not in _indexando]
+    trabajo = bool(recibidas)
+    for vid in en_espera:
         try:
-            await indexar_version(vid)
+            p = await _preparar_indexado(vid)
         except Exception as ex:  # noqa: BLE001
-            registro.exception("no se pudo indexar la versión %s", vid)
-            progreso.quitar(vid)
-            async with nueva_sesion() as s, s.begin():
-                await s.execute(update(Version).where(Version.id == vid).values(estado="cuarentena", motivo=f"no se pudo indexar: {ex}"))
+            await _a_cuarentena(vid, ex)
             continue
-        hechas += 1
-        listas.append(vid)
-    if listas and al_quedar_lista is not None:
-        await al_quedar_lista(listas)
-    return hechas
+        if p is not None:
+            _indexando[vid] = p
+            trabajo = True
+    if not _indexando:
+        return hechas, trabajo
+    p = min(_indexando.values(), key=lambda x: x.faltan)
+    try:
+        if p.faltan:
+            await _embeber_tanda(p)
+        if p.faltan:
+            return hechas, True
+        del _indexando[p.version_id]
+        await _guardar_indexado(p)
+    except Exception as ex:  # noqa: BLE001
+        await _a_cuarentena(p.version_id, ex)
+        return hechas, True
+    if al_quedar_lista is not None:
+        await al_quedar_lista([p.version_id])
+    return hechas + 1, True
+
+
+async def procesar_pendientes(al_quedar_lista=None) -> int:
+    """Recibidas → pendiente/cuarentena, pendientes → lista, por turnos hasta que no quede nada (lo que llegue
+    mientras, también). Devuelve cuántas tocó."""
+    hechas = 0
+    while True:
+        n, trabajo = await _un_turno(al_quedar_lista)
+        hechas += n
+        if not trabajo:
+            return hechas
 
 
 async def bucle_de_fondo(al_quedar_lista=None, pausa: float = 2.0) -> None:
