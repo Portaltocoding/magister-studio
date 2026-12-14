@@ -42,18 +42,6 @@ export function ampliar(c: Caja, margen: number): Caja {
   return { x: redondear(x), y: redondear(y), ancho: redondear(x1 - x), alto: redondear(y1 - y) }
 }
 
-// El trozo nítido de la página encima del resto desenfocado: la imagen de la página entera como fondo del recuadro,
-// a la escala justa para que coincida con lo de debajo. background-position en % mueve la imagen esa fracción del hueco
-// que sobra (tamaño de la imagen menos el del recuadro): por eso x / (1 - ancho).
-export function fondoDelRecorte(c: Caja): { tamano: string; posicion: string } {
-  const pct = (n: number) => `${Math.round(n * 1e4) / 1e4}%`
-  const pos = (inicio: number, lado: number) => (lado >= 1 ? 0 : (inicio / (1 - lado)) * 100)
-  return {
-    tamano: `${pct(100 / c.ancho)} ${pct(100 / c.alto)}`,
-    posicion: `${pct(pos(c.x, c.ancho))} ${pct(pos(c.y, c.alto))}`,
-  }
-}
-
 // Dónde ibas en cada documento (el número de unidad), en este navegador.
 const clave = (versionId: number) => `magister-lectura-doc-${versionId}`
 

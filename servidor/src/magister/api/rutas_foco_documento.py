@@ -12,6 +12,7 @@
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Literal
@@ -262,8 +263,29 @@ def construir_buscar_web() -> mat.BuscarWeb:
     return buscar
 
 
+def _plano(texto: str) -> str:
+    return " ".join(texto.split()).lower()
+
+
+def idea_del_parrafo(ideas: list[Idea], clave: str, parrafo: str) -> Idea | None:
+    """La idea del párrafo. Con clave, esa (o None si no existe). Sin clave, la que contiene el párrafo; si ninguna lo
+    contiene tal cual (un bloque de PDF trae los cortes de línea y los guiones de la página), la que comparte más
+    palabras con él."""
+    if clave:
+        return next((i for i in ideas if i.clave == clave), None)
+    if not ideas:
+        return None
+    p = _plano(parrafo)
+    for i in ideas:
+        if p[:200] in _plano(i.texto):
+            return i
+    palabras = set(re.findall(r"\w{4,}", p))
+    return max(ideas, key=lambda i: len(palabras & set(re.findall(r"\w{4,}", _plano(i.texto)))))
+
+
 class Parrafo(BaseModel):
-    clave: str = Field(max_length=20)
+    # Vacía desde el lector de documentos (lee por bloques de página, no por ideas): la idea se busca por el párrafo.
+    clave: str = Field("", max_length=20)
     parrafo: str = Field(min_length=3, max_length=4000)
     accion: Literal["facil", "ejemplo", "porque", "clave", "codigo", "pregunta", "comprobar"]
     pregunta: str | None = Field(None, max_length=500)
@@ -278,7 +300,7 @@ async def parrafo(version_id: int, cuerpo: Parrafo) -> dict:
     if cuerpo.accion in ("pregunta", "comprobar") and not (cuerpo.pregunta or "").strip():
         raise HTTPException(400, "falta la pregunta")
     titulo, _texto, idioma, ideas = await _documento(version_id)
-    idea = next((i for i in ideas if i.clave == cuerpo.clave), None)
+    idea = idea_del_parrafo(ideas, cuerpo.clave, cuerpo.parrafo)
     if idea is None:
         raise HTTPException(400, "ese apartado no existe")
     clave = f"foco_doc_{version_id}_{mat.huella(cuerpo.accion, cuerpo.parrafo)}"

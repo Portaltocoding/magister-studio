@@ -216,6 +216,7 @@ html[data-tema="riso"] .pg-siguiente .boton:not(.boton-principal) { background: 
 /* ---- El modo foco, también claro ---- */
 html[data-tema="riso"] .foco {
   --texto: #3a3330; --fondo: #fffbf3; --tarjeta: #ffffff; --borde: #f0e6d6; --suave: #7b716a; --activo: #fff3cf;
+  --foco-titulo: var(--linea);
   color-scheme: light; color: var(--texto); background: var(--fondo);
 }
 html[data-tema="riso"] :is(.foco-barra, .foco-pie) { background: var(--tarjeta); border-color: var(--borde); }

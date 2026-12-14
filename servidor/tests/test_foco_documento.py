@@ -458,6 +458,22 @@ async def test_el_endpoint_del_parrafo_guarda_las_de_serie_y_no_las_preguntas(cl
     assert (await cliente.post(f"/api/foco/documento/{vid}/parrafo", json={**cuerpo, "clave": "i9"})).status_code == 400
 
 
+async def test_sin_clave_el_parrafo_encuentra_su_idea(cliente, monkeypatch) -> None:
+    # El lector de documentos lee por bloques de página: no sabe la idea y manda el párrafo tal cual sale del PDF.
+    vid = await _version()
+    vistos = _modelo_en_orden(monkeypatch, ["Solo lo necesario."])
+
+    async def nada(c):
+        return []
+
+    monkeypatch.setattr(rfd, "construir_buscar_fuentes", lambda v: nada)
+    monkeypatch.setattr(rfd, "construir_buscar_web", lambda: nada)
+    cuerpo = {"parrafo": "El agente opera con\npermisos mínimos:   solo lo\nnecesario.", "accion": "porque"}
+    r = await cliente.post(f"/api/foco/documento/{vid}/parrafo", json=cuerpo)
+    assert r.status_code == 200 and r.json()["origen"] == "documento"
+    assert "El agente opera con permisos mínimos" in vistos[0] and "Primero descarga el instalador" not in vistos[0]
+
+
 # --- El chat: «estudiémoslo en modo foco» --------------------------------------------------------------------------------
 
 

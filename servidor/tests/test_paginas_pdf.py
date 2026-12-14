@@ -40,11 +40,50 @@ def test_se_junta_lo_que_va_en_la_misma_linea_o_pegado_pero_no_dos_parrafos() ->
     assert (salida[0].x0, salida[0].y0, salida[0].x1, salida[0].y1) == (50, 100, 300, 122)
 
 
+def test_las_unidades_son_parrafos_con_cuerpo_titulo_ecuaciones_y_listas_van_con_su_parrafo() -> None:
+    bloques = [
+        B(50, 100, 300, 112, "texto", "2.1 The agent loop"),  # un título: va con lo que sigue
+        B(50, 121, 300, 167, "texto", "At each step the agent..."),
+        B(120, 179, 290, 191, "texto", "at = πθ(xt) (1)"),  # una ecuación: con su párrafo
+        B(50, 217, 300, 265, "texto", "where πθ is the policy..."),  # un párrafo con cuerpo: aparte
+        B(50, 280, 300, 302, "texto", "Five objectives pull:"),
+        B(60, 312, 300, 322, "texto", "• Utility"), B(60, 336, 300, 358, "texto", "• Efficiency – tokens"),  # una lista corta
+        B(50, 380, 300, 700, "texto", "Un párrafo enorme que no se junta con nada."),
+    ]
+    salida = pg.agrupar(bloques, ANCHO, alto_pagina=800)
+    assert [b.texto.split(" ")[0] for b in salida] == ["2.1", "where", "Five", "Un"]
+    assert salida[0].texto.endswith("(1)") and (salida[0].y0, salida[0].y1) == (100, 191)
+    assert "• Efficiency" in salida[2].texto
+
+
+def test_el_pie_de_figura_va_con_su_figura_y_dos_columnas_no_se_mezclan() -> None:
+    bloques = [
+        B(50, 100, 550, 300, "figura"), B(50, 309, 550, 330, "texto", "Figure 1: The model."),
+        B(50, 400, 280, 410, "texto", "Izquierda corta"), B(320, 400, 550, 410, "texto", "Derecha corta"),
+    ]
+    salida = pg.agrupar(bloques, ANCHO, alto_pagina=800)
+    assert [(b.tipo, b.texto) for b in salida][0] == ("figura", "Figure 1: The model.")
+    assert (salida[0].y0, salida[0].y1) == (100, 330)
+    assert [b.texto for b in salida[1:]] == ["Izquierda corta", "Derecha corta"]  # cada una en su columna
+
+
+def test_un_pie_que_monta_sobre_el_dibujo_y_un_titulo_corto_sobre_un_parrafo_ancho() -> None:
+    bloques = [
+        B(119, 51, 500, 183, "figura"),
+        B(108, 177, 504, 228, "texto", "Evag Score Figure 2: Meta-Harness search loop."),  # monta 6 puntos y lleva etiquetas
+        B(412, 177, 480, 187, "texto", "Proposed Code"),  # una etiqueta del diagrama
+        B(108, 536, 180, 548, "texto", "4 Experiments"), B(108, 561, 504, 665, "texto", "We evaluate Meta-Harness..."),
+    ]
+    salida = pg.agrupar(bloques, ANCHO, alto_pagina=792)
+    assert [(b.tipo, b.texto.split(" ")[0]) for b in salida] == [("figura", "Evag"), ("texto", "4")]
+    assert (salida[0].y0, salida[0].y1) == (51, 228)
+
+
 def test_las_figuras_que_se_tocan_son_una_y_se_comen_sus_etiquetas() -> None:
     textos = [B(110, 110, 160, 120, "texto", "Encoder"), B(50, 420, 550, 440, "texto", "Figure 1: The model.")]
     figuras = [B(100, 100, 300, 300, "figura"), B(250, 250, 400, 400, "figura")]
     salida = pg.componer(textos, figuras, ANCHO)
-    assert [(b.tipo, b.texto) for b in salida] == [("figura", ""), ("texto", "Figure 1: The model.")]
+    assert [(b.tipo, b.texto) for b in salida] == [("figura", ""), ("texto", "Figure 1: The model.")]  # lejos: aparte
     assert (salida[0].x0, salida[0].y0, salida[0].x1, salida[0].y1) == (100, 100, 400, 400)
 
 

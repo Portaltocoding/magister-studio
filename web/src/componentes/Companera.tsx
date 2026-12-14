@@ -41,6 +41,8 @@ interface Props {
   claveBloque: string
   // El párrafo activo de la idea.
   parrafo: HTMLElement | null
+  // Su texto, si no está dentro del elemento (un bloque de PDF es un recuadro vacío encima de la imagen de la página).
+  texto?: string
   // En pantallas estrechas va en el pie y el bocadillo sale como una hoja desde abajo.
   estrecho: boolean
   alPalabras?: (palabras: string[]) => void
@@ -57,7 +59,7 @@ interface Props {
   alRespuesta?: (parrafo: HTMLElement, accion: Accion, texto: string) => void
 }
 
-export default function Companera({ mid, rutaParrafo, claveBloque, parrafo, estrecho, alPalabras, enMapa = [], abrir = 0, desplazadoHace, esDuda, alDuda, alRespuesta }: Props) {
+export default function Companera({ mid, rutaParrafo, claveBloque, parrafo, texto: textoParrafo, estrecho, alPalabras, enMapa = [], abrir = 0, desplazadoHace, esDuda, alDuda, alRespuesta }: Props) {
   usarIdioma() // los textos siguen al idioma
   const [abierta, setAbierta] = useState(false)
   const [respuesta, setRespuesta] = useState<string | null>(null)
@@ -134,7 +136,7 @@ export default function Companera({ mid, rutaParrafo, claveBloque, parrafo, estr
     try {
       const r = await pedir<{ texto: string; origen?: string }>(
         rutaParrafo ?? `/api/estudio/${mid}/parrafo`,
-        enviarJson({ clave: claveBloque, parrafo: parrafo.innerText.slice(0, 3900), accion, pregunta: texto ?? null }),
+        enviarJson({ clave: claveBloque, parrafo: (textoParrafo ?? parrafo.innerText).slice(0, 3900), accion, pregunta: texto ?? null }),
       )
       setRespuesta(r.texto)
       setOrigen(r.origen ?? null)

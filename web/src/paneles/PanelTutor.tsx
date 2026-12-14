@@ -3,6 +3,7 @@ import { t, type Clave } from '../i18n/i18n.ts'
 import { tituloSencillo, usarIndice } from '../componentes/indice.tsx'
 import Volcado from '../componentes/Volcado.tsx'
 import Companera from '../componentes/Companera.tsx'
+import { usarEstrecho } from '../componentes/usarEstrecho.ts'
 import MapaConceptos, { usarMapa } from '../componentes/MapaConceptos.tsx'
 import Calentamiento, { ApuestasRevisadas, guardarCalentamiento, leerCalentamiento, type Apuestas, type DatosCalentamiento } from '../componentes/Calentamiento.tsx'
 import Markdown from '../componentes/Markdown.tsx'
@@ -165,11 +166,18 @@ interface Avance {
   u?: number
   // Lo que llevabas escrito en cada comprobación, por idea.
   borradores?: Record<string, Borrador>
+  // Lo que respondiste y lo que te dijo el corrector, por idea: se sigue leyendo después de comprobar.
+  correcciones?: Record<string, Correccion>
   // Las preguntas ya servidas (se avisa al servidor una sola vez por pregunta).
   servidas?: string[]
   // Cuántas ideas tiene y cuándo se guardó: para «Lo dejaste ayer en la idea 3 de 5» en Hoy.
   n?: number
   en?: number
+}
+
+interface Correccion {
+  respuesta: string
+  explicacion: string
 }
 
 interface Borrador {
@@ -350,7 +358,7 @@ function Comprobar({
   valor: string
   confianza: number | null
   alCambiar: (b: Borrador) => void
-  alAcabar: (nota: string) => void
+  alAcabar: (nota: string, correccion: Correccion) => void
   // Sube con la tecla D (fuera de la caja): dictar o dejar de dictar, en las habladas.
   dictar?: number
   // La versión del documento (ADR-0024): se corrige con el texto de la idea y no cuenta para el repaso espaciado.
@@ -393,6 +401,7 @@ function Comprobar({
     setEnviando(true)
     setError(null)
     let final: string | null = null
+    let texto = ''
     try {
       const cuerpo =
         documento != null
@@ -412,7 +421,11 @@ function Comprobar({
         if (ev.tipo === 'nota' && ev.nota) {
           setNota(ev.nota)
           final = ev.nota
-        } else if (ev.tipo === 'delta' && ev.t) setExplicacion((x) => x + ev.t)
+        } else if (ev.tipo === 'delta' && ev.t) {
+          const trozo = ev.t
+          texto += trozo
+          setExplicacion((x) => x + trozo)
+        }
         else if (ev.tipo === 'error') setError(ev.detalle || t('foco.noCorrige'))
       }
     } catch (e) {
@@ -420,7 +433,7 @@ function Comprobar({
     } finally {
       setEnviando(false)
     }
-    if (final) alAcabar(final)
+    if (final) alAcabar(final, { respuesta, explicacion: texto })
   }
 
   return (
@@ -596,20 +609,6 @@ interface PropsFoco {
   alReintentarPreguntas?: () => void
 }
 
-// Pantallas estrechas: la mascota baja al pie y su bocadillo sale desde abajo.
-function usarEstrecho(): boolean {
-  const consulta = '(max-width: 1000px)'
-  const [estrecho, setEstrecho] = useState(() => window.matchMedia?.(consulta).matches ?? false)
-  useEffect(() => {
-    const m = window.matchMedia?.(consulta)
-    if (!m) return
-    const cambio = () => setEstrecho(m.matches)
-    m.addEventListener('change', cambio)
-    return () => m.removeEventListener('change', cambio)
-  }, [])
-  return estrecho
-}
-
 const SALIDA_MS = 160
 // Lo que dura el «Seguías aquí» al retomar.
 const SEGUIAS_MS = 4000
@@ -626,6 +625,7 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   const [i, setI] = useState(inicial?.i ?? 0)
   const [comprobado, setComprobado] = useState<Record<string, string>>(inicial?.comprobado ?? {})
   const [borradores, setBorradores] = useState<Record<string, Borrador>>(inicial?.borradores ?? {})
+  const [correcciones, setCorrecciones] = useState<Record<string, Correccion>>(inicial?.correcciones ?? {})
   const [servidas, setServidas] = useState<string[]>(inicial?.servidas ?? [])
   const servidasYa = useRef(new Set(inicial?.servidas ?? []))
   const [saliendo, setSaliendo] = useState(false)
@@ -872,8 +872,8 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
   const relojTexto = textoReloj({ p: pomo.p, quedan: pomo.quedan, segundos, zen })
 
   useEffect(() => {
-    if (!cerrada) guardarAvance(idLocal, { i, comprobado, segundos, u, borradores, servidas, n: bloques.length, en: Date.now() })
-  }, [idLocal, i, comprobado, segundos, cerrada, u, borradores, servidas, bloques.length])
+    if (!cerrada) guardarAvance(idLocal, { i, comprobado, segundos, u, borradores, correcciones, servidas, n: bloques.length, en: Date.now() })
+  }, [idLocal, i, comprobado, segundos, cerrada, u, borradores, correcciones, servidas, bloques.length])
 
   // La pregunta de la idea se sirve al verla, una sola vez aunque vuelvas a ella (p_predicha se apunta al servirla).
   useEffect(() => {
@@ -1594,8 +1594,9 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
               dictar={dictar}
               documento={esDoc ? versionDoc : undefined}
               alCambiar={(x) => setBorradores((bs) => ({ ...bs, [b.clave]: x }))}
-              alAcabar={(n) => {
-                setComprobado((c) => ({ ...c, [b.clave]: n }))
+              alAcabar={(n, c) => {
+                setCorrecciones((cs) => ({ ...cs, [b.clave]: c }))
+                setComprobado((cs) => ({ ...cs, [b.clave]: n }))
                 setBorradores((bs) => Object.fromEntries(Object.entries(bs).filter(([k]) => k !== b.clave)))
               }}
             />
@@ -1617,6 +1618,14 @@ export function FocoLeccion({ leccion, sesionId, horas, repasos, inicial, alSali
           )}
           {b.pregunta && comprobado[b.clave] && (
             <p className={`foco-hecho nota-${comprobado[b.clave]}`}>{t('foco.comprobada', { nota: nombreNota(comprobado[b.clave]) })}</p>
+          )}
+          {b.pregunta && comprobado[b.clave] && correcciones[b.clave] && (
+            <div className={`correccion nota-${comprobado[b.clave]}`}>
+              <p className="correccion-tuya">
+                <strong>{t('foco.tuRespuesta')}:</strong> {correcciones[b.clave].respuesta}
+              </p>
+              <Markdown>{correcciones[b.clave].explicacion}</Markdown>
+            </div>
           )}
         </article>
       )}

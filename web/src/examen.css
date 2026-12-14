@@ -65,7 +65,7 @@
 .examen-ajustes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .examen-ajustes .opcion-chip:disabled { opacity: 0.35; }
 .examen-preparar .vacio-acciones { margin-top: 20px; align-items: center; }
-.examen-pregunta .examen-enunciado { font-size: 1.3rem; font-weight: 600; color: #fff; line-height: 1.45; margin: 8px 0 18px; }
+.examen-pregunta .examen-enunciado { font-size: 1.3rem; font-weight: 600; color: var(--foco-titulo, #fff); line-height: 1.45; margin: 8px 0 18px; }
 .examen-enunciado p { margin: 0 0 8px; }
 .examen-enunciado code { background: color-mix(in srgb, var(--t-acento, #f2c200) 18%, transparent); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
 .examen-respuesta {

@@ -5,6 +5,7 @@ Puro: ni base de datos, ni red, ni modelo. `ordenar` no usa PyMuPDF (tiene prueb
 `maqueta_pdf` y `pagina_png` sí, y como pintan y leen el PDF entero, se llaman fuera del bucle (`asyncio.to_thread`).
 """
 
+import re
 from dataclasses import dataclass, field
 
 # Una figura vectorial (un diagrama dibujado con líneas, no una imagen) cuenta si ocupa al menos esto de la página.
@@ -92,6 +93,88 @@ def fusionar(bloques: list[Bloque], ancho: float) -> list[Bloque]:
     return salida
 
 
+# Lo que se lee de una vez es un párrafo con cuerpo, no un trocito: un bloque de menos de esto (en puntos, unas cuatro
+# líneas) se junta con lo de al lado, si está a menos de HUECO_GRUPO y en la misma columna; nunca más alto que
+# MAX_GRUPO de la página (una columna entera no es un párrafo).
+MIN_ALTO_PARRAFO = 45
+HUECO_GRUPO = 18
+MAX_GRUPO = 0.45
+HUECO_PIE = 25  # entre una figura y su pie
+# «Figure 2:» al principio del bloque o casi (a veces le preceden etiquetas del propio diagrama: «Evag Score Figure 2:»).
+PIE = re.compile(r"\b(figure|fig\.|figura|table|tabla)\s*\d+\s*[:.]", re.I)
+ALTO_ETIQUETA = 14  # una línea suelta pegada a una figura es una etiqueta suya
+SOLAPE_PIE = 10
+
+
+def es_pie(t: str) -> bool:
+    return PIE.search(t[:60]) is not None
+NUMERO_DE_APARTADO = re.compile(r"^(\d+(\.\d+)*\.?|[A-Z]\.|[IVX]+\.)\s+\S")
+
+
+def parece_titulo(t: str) -> bool:
+    """«2.1 The agent loop», «ABSTRACT», «Related Work»: corto, sin punto final y sin pinta de fórmula."""
+    t = t.strip()
+    if not t or len(t) > 90 or re.search(r"[=+∑∫]", t):
+        return False
+    if NUMERO_DE_APARTADO.match(t) or (t.isupper() and len(t) > 3):
+        return True
+    return t[0].isupper() and len(t.split()) <= 8 and not re.search(r"[.,;:]$", t)
+
+
+def agrupar(bloques: list[Bloque], ancho: float, alto_pagina: float) -> list[Bloque]:
+    """Las unidades de lectura de una página, ya en orden: el título va con el párrafo que lo sigue, una ecuación o una
+    línea suelta con el párrafo de antes, una lista corta con la frase que la presenta, y el pie con su figura."""
+    salida: list[Bloque] = []
+    # Si la última unidad acaba en algo que abre lo siguiente (un título, «…pull:»): entonces lo siguiente va con ella.
+    abierta: list[bool] = []
+
+    def alto(b: Bloque) -> float:
+        return b.y1 - b.y0
+
+    def abre(t: str) -> bool:
+        return parece_titulo(t) or t.rstrip().endswith(":")
+
+    def juntar(a: Bloque, b: Bloque) -> None:
+        a.x0, a.y0, a.x1, a.y1 = min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1)
+        a.texto = f"{a.texto} {b.texto}".strip()
+
+    for b in bloques:
+        b = Bloque(b.x0, b.y0, b.x1, b.y1, b.tipo, b.texto)
+        a = salida[-1] if salida else None
+        if a is None:
+            salida.append(b)
+            abierta.append(b.tipo == "texto" and abre(b.texto))
+            continue
+        hueco = b.y0 - a.y1
+        if a.tipo == "figura" and b.tipo == "texto":
+            solapa = min(a.x1, b.x1) - max(a.x0, b.x0) > 0
+            # Su pie, justo debajo; o una etiqueta del diagrama, dentro de él o en una línea pegada a él.
+            # (un pie o una etiqueta pueden montar unos puntos sobre el dibujo: -SOLAPE_PIE)
+            if (es_pie(b.texto) and -SOLAPE_PIE <= hueco <= HUECO_PIE and not es_pie(a.texto)) or (
+                    alto(b) <= ALTO_ETIQUETA and solapa and (_dentro(b, a, 4) or -SOLAPE_PIE <= hueco <= HUECO_PIE / 2)):
+                juntar(a, b)
+                abierta[-1] = False
+                continue
+        if a.tipo == "texto" and b.tipo == "figura" and es_pie(a.texto) and 0 <= hueco <= HUECO_PIE:
+            a.tipo = "figura"  # el pie de una tabla va encima
+            juntar(a, b)
+            abierta[-1] = False
+            continue
+        # Misma columna = se solapan en horizontal (un título corto y un párrafo de todo el ancho, sí; las dos columnas, no).
+        misma_columna = min(a.x1, b.x1) - max(a.x0, b.x0) > 0
+        cabe = a.tipo == b.tipo == "texto" and misma_columna and 0 <= hueco <= HUECO_GRUPO \
+            and max(a.y1, b.y1) - min(a.y0, b.y0) <= MAX_GRUPO * alto_pagina
+        # Hacia delante: lo que llevas aún es corto o acaba abriendo lo siguiente (un título, «Five objectives pull:»).
+        # Hacia atrás: lo nuevo es corto y no abre nada (una ecuación, la última línea de un párrafo).
+        if cabe and (alto(a) < MIN_ALTO_PARRAFO or abierta[-1] or (alto(b) < MIN_ALTO_PARRAFO and not abre(b.texto))):
+            juntar(a, b)
+            abierta[-1] = abre(b.texto)
+            continue
+        salida.append(b)
+        abierta.append(b.tipo == "texto" and abre(b.texto))
+    return salida
+
+
 def _dentro(b: Bloque, f: Bloque, margen: float = 2) -> bool:
     return b.x0 >= f.x0 - margen and b.y0 >= f.y0 - margen and b.x1 <= f.x1 + margen and b.y1 <= f.y1 + margen
 
@@ -152,7 +235,10 @@ def maqueta_pdf(crudo: bytes) -> list[Pagina]:
                 if r.width * r.height >= AREA_MIN_FIGURA * ancho * alto:
                     figuras.append(Bloque(r.x0, r.y0, r.x1, r.y1, "figura"))
             paginas.append(Pagina(ancho, alto, componer(textos, figuras, ancho)))
-    return sin_cabeceras(paginas)
+    paginas = sin_cabeceras(paginas)
+    for p in paginas:
+        p.bloques = agrupar(p.bloques, p.ancho, p.alto)
+    return paginas
 
 
 # Lo que se repite arriba o abajo en tantas páginas o más es la cabecera o el pie del PDF («Published as a conference
