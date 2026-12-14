@@ -74,7 +74,7 @@ async def opciones(plan_id: int, s: AsyncSession = Depends(sesion_por_peticion))
         select(LeccionFila.clave, LeccionFila.titulo, LeccionFila.orden, func.count(Pregunta.id))
         .join(Pregunta, (Pregunta.plan_id == LeccionFila.plan_id) & (Pregunta.leccion_clave == LeccionFila.clave)
               & (Pregunta.estado == "activa"), isouter=True)
-        .where(LeccionFila.plan_id == plan_id)
+        .where(LeccionFila.plan_id == plan_id, LeccionFila.quitada.is_(False))
         .group_by(LeccionFila.clave, LeccionFila.titulo, LeccionFila.orden)
         .order_by(LeccionFila.orden))).all()
     return [{"clave": c, "titulo": t, "preguntas": n} for c, t, _, n in filas]

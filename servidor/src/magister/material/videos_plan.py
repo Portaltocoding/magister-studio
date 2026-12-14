@@ -51,7 +51,7 @@ async def lecciones_del_plan(plan_id: int) -> list[videos.LeccionVideo]:
                    and coalesce(i.nota_usuario, i.nota_corrector) in ('fallo', 'parcial')),
               exists(select 1 from materiales m where m.plan_id = l.plan_id and m.leccion_clave = l.clave
                        and m.tipo = 'guion' and m.estado in ('listo', 'revisar'))
-            from lecciones l where l.plan_id = :p order by l.orden"""), {"p": plan_id})).all()
+            from lecciones l where l.plan_id = :p and not l.quitada order by l.orden"""), {"p": plan_id})).all()
     return [videos.LeccionVideo(c, t, float(h), int(nc), int(nd), int(r), int(f), bool(v)) for c, t, h, nc, nd, r, f, v in filas]
 
 

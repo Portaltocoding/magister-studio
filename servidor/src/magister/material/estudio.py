@@ -232,7 +232,7 @@ async def repasos_de_tema(hoy: date | None = None) -> list[dict]:
     async with nueva_sesion() as s:
         filas = (await s.execute(text(
             "select s.plan_id, s.leccion_clave, l.titulo, max(s.fecha) from sesiones s join lecciones l on l.plan_id = s.plan_id "
-            "and l.clave = s.leccion_clave join planes p on p.id = s.plan_id and p.estado = 'aceptado' "
+            "and l.clave = s.leccion_clave and not l.quitada join planes p on p.id = s.plan_id and p.estado = 'aceptado' "
             "where s.estado = 'hecha' group by 1, 2, 3, l.orden order by s.plan_id, l.orden"))).all()
     salida = []
     for plan_id, clave, titulo, estudiada in filas:

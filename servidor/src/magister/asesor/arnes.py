@@ -90,6 +90,8 @@ async def _plan_de(s, plan_id: int | None, hoy: date, bloquear: bool = False) ->
         return None
     tema = await s.get(Tema, fila.tema_id)
     deps = await dp.dependencias(s, plan_id)
+    todas = await dp.lecciones(s, plan_id, quitadas=True)
+    quitadas = {x.clave for x in todas if x.quitada}
     consulta = (select(SesionFila).where(SesionFila.plan_id == plan_id)
                 .order_by(SesionFila.fecha, SesionFila.inicio, SesionFila.id))
     sesiones = (await s.scalars(consulta.with_for_update() if bloquear else consulta)).all()
@@ -109,9 +111,11 @@ async def _plan_de(s, plan_id: int | None, hoy: date, bloquear: bool = False) ->
         "horas_por_dia": perfil.get("horas_por_dia"), "inicio_por_dia": perfil.get("inicio_por_dia"),
         "lecciones": [{"clave": x.clave, "titulo": x.titulo, "horas": x.horas,
                        "depende_de": [d.depende_de for d in deps if d.leccion_clave == x.clave], "apuntes": apuntes.get(x.clave)}
-                      for x in await dp.lecciones(s, plan_id)],
+                      for x in todas if not x.quitada],
+        "quitadas": [{"clave": x.clave, "titulo": x.titulo, "horas": x.horas} for x in todas if x.quitada],
+        # Las de una lección quitada (las hechas se quedan en la base) no son del calendario.
         "sesiones": [{"id": x.id, "clave": x.leccion_clave, "fecha": x.fecha.isoformat(), "inicio": _hhmm(x.inicio),
-                      "horas": x.horas, "estado": x.estado} for x in sesiones],
+                      "horas": x.horas, "estado": x.estado} for x in sesiones if x.leccion_clave not in quitadas],
         "eventos": [{"id": e.id, "fecha": e.fecha.isoformat(), "hora": _hhmm(e.hora), "titulo": e.titulo, "tipo": e.tipo}
                     for e in eventos],
     }
@@ -312,6 +316,8 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
                 if x["estado"] == "pendiente":  # desmarcar; marcar hecha va por datos.plan, abajo
                     f.estado = "pendiente"
             marcar_hechas = [clave for clave, hecha in r.marcar if hecha]
+            if r.quitar or r.recuperar:
+                deshacer |= await _quitar_y_recuperar(s, plan["plan_id"], r)
             # Los apuntes, antes de confirmar: encolar es idempotente (si algo falla después y lo vuelves a aplicar,
             # sale el mismo trabajo). No se deshacen.
             if r.preparar:
@@ -325,6 +331,63 @@ async def aplicar(cambio_id: int, momento: datetime, preparar: Preparador | None
         for clave in marcar_hechas:
             await dp.marcar_leccion_hecha(s, plan["plan_id"], clave)
         return salida(c)
+
+
+async def _quitar_y_recuperar(s, plan_id: int, r: Resultado) -> dict:
+    """Quita y recupera lecciones del plan, y devuelve cómo deshacerlo. Quitar no borra la lección (sus conceptos,
+    preguntas, apuntes e intentos se quedan): la marca, borra sus sesiones pendientes (las hechas se quedan, fuera de lo
+    que se lee) y lo que dependía de ella pasa a depender de lo que dependía ella."""
+    filas = {x.clave: x for x in await dp.lecciones(s, plan_id, quitadas=True)}
+    borrar = (await s.scalars(select(SesionFila).where(
+        SesionFila.plan_id == plan_id, SesionFila.leccion_clave.in_(r.quitar), SesionFila.estado == "pendiente"))).all()
+    borradas = [{"id": x.id, "clave": x.leccion_clave, "fecha": x.fecha.isoformat(), "inicio": _hhmm(x.inicio),
+                 "horas": x.horas} for x in borrar]
+    for x in borrar:
+        await s.delete(x)
+    nuevas = []
+    for leccion, depende in r.heredadas:
+        if await s.get(dp.DependenciaFila, (plan_id, leccion, depende)) is None:
+            s.add(dp.DependenciaFila(plan_id=plan_id, leccion_clave=leccion, depende_de=depende))
+            nuevas.append([leccion, depende])
+    for clave in r.quitar:
+        filas[clave].quitada = True
+    for clave in r.recuperar:
+        filas[clave].quitada = False
+    await s.flush()
+    # Para deshacer sin pisar un calendario recalculado: las sesiones que quedan (si falta alguna, se recalculó).
+    quedan = sorted(x["id"] for x in r.plan["sesiones"])
+    return {"quitadas": list(r.quitar), "recuperadas": list(r.recuperar), "sesiones_borradas": borradas,
+            "dependencias_nuevas": nuevas, "sesiones_que_quedan": quedan}
+
+
+async def _deshacer_quitar(s, plan_id: int | None, info: dict) -> None:
+    if not (info.get("quitadas") or info.get("recuperadas")) or plan_id is None:
+        return
+    recalculado = ErrorCambio(409, "tu calendario se ha recalculado (o la lección ha cambiado) después de aplicarlo: "
+                                   "quita o recupera la lección otra vez desde el asesor")
+    filas = {x.clave: x for x in await dp.lecciones(s, plan_id, quitadas=True)}
+    ids = set((await s.scalars(select(SesionFila.id).where(SesionFila.plan_id == plan_id))).all())
+    if not set(info.get("sesiones_que_quedan", [])) <= ids:
+        raise recalculado
+    if any(not filas.get(c) or not filas[c].quitada for c in info.get("quitadas", [])):
+        raise recalculado
+    if any(not filas.get(c) or filas[c].quitada for c in info.get("recuperadas", [])):
+        raise recalculado
+    recuperadas = info.get("recuperadas", [])
+    if recuperadas and (await s.scalar(select(SesionFila.id).where(SesionFila.plan_id == plan_id,
+                                                                    SesionFila.leccion_clave.in_(recuperadas)).limit(1))):
+        raise recalculado  # ya tiene sesiones en el calendario: «Recalcular» la colocó
+    for c in info.get("quitadas", []):
+        filas[c].quitada = False
+    for c in recuperadas:
+        filas[c].quitada = True
+    for x in info.get("sesiones_borradas", []):
+        s.add(SesionFila(id=x["id"], plan_id=plan_id, leccion_clave=x["clave"], fecha=date.fromisoformat(x["fecha"]),
+                         inicio=time.fromisoformat(x["inicio"]) if x["inicio"] else None, horas=x["horas"], estado="pendiente"))
+    for leccion, depende in info.get("dependencias_nuevas", []):
+        await s.execute(delete(dp.DependenciaFila).where(dp.DependenciaFila.plan_id == plan_id,
+                                                         dp.DependenciaFila.leccion_clave == leccion,
+                                                         dp.DependenciaFila.depende_de == depende))
 
 
 async def _aplicar_temas(s, r: Resultado) -> dict:
@@ -437,6 +500,7 @@ async def deshacer(cambio_id: int, momento: datetime) -> dict:
                 f = filas[x["id"]]
                 f.fecha, f.inicio = date.fromisoformat(x["fecha"]), time.fromisoformat(x["inicio"]) if x["inicio"] else None
                 f.estado = x["estado"]
+        await _deshacer_quitar(s, c.plan_id, info)
         await _deshacer_temas(s, info)
         if info.get("eventos"):
             await s.execute(delete(Evento).where(Evento.id.in_(info["eventos"])))

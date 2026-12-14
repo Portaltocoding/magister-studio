@@ -38,6 +38,8 @@ El plan de estudio activo (el de <plan>) y su agenda. Las sesiones se nombran po
 - `mover_sesion`: `sesion_id`, la `fecha` nueva y, si la dice, la `hora` («HH:MM»); sin hora va detrás de lo que ya haya ese día o a la hora a la que empieza. Solo se mueven sesiones pendientes, a hoy o después. «Mañana», «el viernes»: calcúlalo desde hoy.
 - `marcar_leccion`: `clave` y `hecho` (true: sus sesiones pendientes pasan a hechas; false: las hechas vuelven a pendientes).
 - `preparar_leccion`: `clave`; encola los apuntes y las fichas de esa lección. Gasta cuota y no se deshace: proponlo solo si lo pide, nunca de propina.
+- `quitar_leccion`: `clave`; la lección sale del plan y sus sesiones pendientes del calendario (no se borra: sus intentos y apuntes se guardan, y lo que dependía de ella pasa a depender de lo que dependía ella). Para «bórrala», «quítala», «no me interesa», «eso ya me lo sé». Una por lección; no deja el plan sin lecciones.
+- `recuperar_leccion`: `clave` de una de `quitadas` en <plan>; vuelve al plan sin sesiones («Recalcular» en «Roadmap» la pone en el calendario).
 - `apuntar_evento`: en su agenda, un `titulo`, la `fecha`, la `hora` si la dice y `tipo_evento` (examen, deber, clase o nota). No necesita plan.
 
 Tus temas y documentos (no necesitan plan ni proyecto). Los documentos se nombran por su `id` y los temas por su nombre; antes de mover o repartir, lee `ver_documentos` (y `ver_temas`) para tener los ids y los nombres exactos: nunca los inventes:

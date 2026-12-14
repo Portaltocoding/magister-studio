@@ -118,6 +118,8 @@ def texto_plan(plan: dict | None, hoy: date) -> str:
         "lecciones": [{"clave": x["clave"], "titulo": x["titulo"], "horas": x["horas"], "depende_de": x.get("depende_de") or [],
                        "hecha": leccion_hecha(plan, x), "apuntes": x.get("apuntes") or "sin preparar"}
                       for x in plan["lecciones"]],
+        # Las que quitó del plan: no están en el calendario; se pueden recuperar (recuperar_leccion).
+        "quitadas": [{"clave": x["clave"], "titulo": x["titulo"]} for x in plan.get("quitadas") or []],
         "sesiones": sesiones,
         "agenda": [e for e in plan.get("eventos", []) if hoy.isoformat() <= e["fecha"] <= hasta.isoformat()],
     }, ensure_ascii=False, indent=1)

@@ -465,6 +465,41 @@ def test_marcar_preparar_y_apuntar_en_la_agenda() -> None:
     assert cb.deshacible([{"texto": "Preparar…", "motivo": "…", "deshace": False}, {"texto": "Mover…", "motivo": "…"}])
 
 
+def test_quitar_una_leccion_del_plan() -> None:
+    p = _plan()
+    r = _en_plan(p, {"tipo": "quitar_leccion", "clave": "l2"})
+    assert r.errores == [] and r.quitar == ["L2"]
+    assert [x["clave"] for x in r.plan["lecciones"]] == ["L1", "L3"]
+    assert [x["clave"] for x in r.plan["sesiones"]] == ["L1", "L3"]  # su sesión pendiente sale del calendario
+    # L3 dependía de L2: ahora depende de lo que dependía L2 (que sigue haciendo falta).
+    assert r.plan["lecciones"][1]["depende_de"] == ["L1"] and r.heredadas == [("L3", "L1")]
+    assert r.lineas[0].texto == "Quitar L2 «Derivadas» del plan (1 sesión pendiente sale del calendario; tus intentos y apuntes se guardan)"
+    assert r.lineas[0].deshace
+    assert [x["clave"] for x in p["lecciones"]] == ["L1", "L2", "L3"]  # el original, intacto
+    # Quitar dos a la vez; una que no existe; y no se puede dejar el plan sin lecciones.
+    assert _errores_plan(p, {"tipo": "quitar_leccion", "clave": "L1"}, {"tipo": "quitar_leccion", "clave": "L2"}) == ""
+    assert "no existe la lección «L9»" in _errores_plan(p, {"tipo": "quitar_leccion", "clave": "L9"})
+    assert "es la única lección" in _errores_plan(p, *({"tipo": "quitar_leccion", "clave": c} for c in ("L1", "L2", "L3")))
+    assert "no hay ningún plan" in _errores_plan(None, {"tipo": "quitar_leccion", "clave": "L1"})
+    # Las sesiones hechas no salen: son lo que ya estudiaste.
+    hecha = _plan()
+    hecha["sesiones"][1]["estado"] = "hecha"
+    r = _en_plan(hecha, {"tipo": "quitar_leccion", "clave": "L2"})
+    assert r.errores == [] and r.lineas[0].texto == "Quitar L2 «Derivadas» del plan (tus intentos y apuntes se guardan)"
+
+
+def test_recuperar_una_leccion_quitada() -> None:
+    p = _plan(quitadas=[{"clave": "L4", "titulo": "Series", "horas": 1}])
+    r = _en_plan(p, {"tipo": "recuperar_leccion", "clave": "l4"})
+    assert r.errores == [] and r.recuperar == ["L4"]
+    assert r.lineas[0].texto == ("Recuperar L4 «Series» en el plan (vuelve sin sesiones: «Recalcular» en «Roadmap» la pone en "
+                                 "tu calendario)")
+    assert "L1 «Límites» no está quitada" in _errores_plan(p, {"tipo": "recuperar_leccion", "clave": "L1"})
+    assert "no existe la lección «L9»" in _errores_plan(p, {"tipo": "recuperar_leccion", "clave": "L9"})
+    # El asesor ve las quitadas, para poder recuperarlas.
+    assert '"quitadas"' in ag.texto_plan(p, HOY) and "Series" in ag.texto_plan(p, HOY)
+
+
 def test_la_huella_cubre_el_plan_solo_si_el_cambio_lo_toca() -> None:
     proyecto, p = _proyecto(), _plan()
     nota = _cambios({"tipo": "guardar_nota", "nota": "Algo que guardar."})
@@ -566,6 +601,50 @@ async def test_en_el_plan_se_aplica_y_se_deshace(cliente, el_19_de_noviembre) ->
     assert await _sesiones(plan_id) == antes
     async with nueva_sesion() as s:
         assert (await s.scalars(select(Evento))).all() == []
+
+
+async def test_quitar_una_leccion_se_aplica_se_deshace_y_se_recupera(cliente, el_19_de_noviembre) -> None:
+    from magister.datos import plan as dp
+    from magister.datos.sesion import nueva_sesion
+
+    async def como_esta() -> tuple[list[str], list[tuple[str, str]], dict]:
+        async with nueva_sesion() as s:
+            return ([x.clave for x in await dp.lecciones(s, plan_id)],
+                    sorted((d.leccion_clave, d.depende_de) for d in await dp.dependencias(s, plan_id)),
+                    await _sesiones(plan_id))
+
+    plan_id, _ = await _plan_guardado()
+    antes = await como_esta()
+    cambio = await _pedir_en_plan(cliente, plan_id, {"tipo": "quitar_leccion", "clave": "L2"})
+    assert cambio["deshacible"] and cambio["lineas"][0]["texto"].startswith("Quitar L2 «Derivadas» del plan")
+    assert await como_esta() == antes  # nada cambia hasta que lo apruebas
+
+    assert (await cliente.post(f"/api/cambios/{cambio['id']}/aplicar")).json()["estado"] == "aplicada"
+    lecciones, deps, sesiones = await como_esta()
+    assert lecciones == ["L1", "L3"] and deps == [("L3", "L1")] and set(sesiones) == {"L1", "L3"}
+    # Lo que ve la página: ni en el roadmap ni en el calendario.
+    vista = (await cliente.get(f"/api/temas/{(await _tema_de(plan_id))}/plan")).json()
+    assert [x["clave"] for x in vista["lecciones"]] == ["L1", "L3"]
+    assert {x["clave"] for w in vista["semanas"] for d in w["dias"] for x in d["sesiones"]} == {"L1", "L3"}
+
+    assert (await cliente.post(f"/api/cambios/{cambio['id']}/deshacer")).json()["estado"] == "deshecha"
+    assert await como_esta() == antes
+
+    # Quitada otra vez y recuperada después: vuelve sin sesiones (Recalcular la coloca).
+    otra = await _pedir_en_plan(cliente, plan_id, {"tipo": "quitar_leccion", "clave": "L2"})
+    await cliente.post(f"/api/cambios/{otra['id']}/aplicar")
+    vuelta = await _pedir_en_plan(cliente, plan_id, {"tipo": "recuperar_leccion", "clave": "L2"})
+    assert (await cliente.post(f"/api/cambios/{vuelta['id']}/aplicar")).json()["estado"] == "aplicada"
+    lecciones, deps, sesiones = await como_esta()
+    assert lecciones == ["L1", "L2", "L3"] and ("L3", "L2") in deps and "L2" not in sesiones
+
+
+async def _tema_de(plan_id: int) -> int:
+    from magister.datos import plan as dp
+    from magister.datos.sesion import nueva_sesion
+
+    async with nueva_sesion() as s:
+        return (await s.get(dp.PlanFila, plan_id)).tema_id
 
 
 async def test_si_el_calendario_cambia_antes_de_aplicarlo_caduca(cliente, el_19_de_noviembre) -> None:

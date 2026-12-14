@@ -109,7 +109,7 @@ async def resumen(ahora: datetime, plan_id: int | None = None) -> dict:
                                   {"p": plan_id})) or 0
         sesiones = (await s.execute(text(
             "select coalesce(sum(s.horas) filter (where s.estado = 'hecha'), 0), coalesce(sum(s.horas), 0) "
-            "from sesiones s join planes p on p.id = s.plan_id where p.estado = 'aceptado' "
+            "from sesiones s join planes p on p.id = s.plan_id where p.estado = 'aceptado' and not exists (select 1 from lecciones lq where lq.plan_id = s.plan_id and lq.clave = s.leccion_clave and lq.quitada) "
             "and (cast(:p as bigint) is null or s.plan_id = :p)"), {"p": plan_id})).one()
         intentos = await s.scalar(text(f"select count(*) from intentos where {filtro}"), {"p": plan_id})
     lista = [c for c in await conceptos(ahora) if plan_id is None or c["plan_id"] == plan_id]

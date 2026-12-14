@@ -36,6 +36,10 @@ from magister.plan.perfil import huecos
 def enrutar_entrada(estado: Estado) -> str:
     """Estudio libre que pide un plan pasa al diagnóstico; un diagnóstico que se deja vuelve a estudio."""
     mensaje = estado.get("mensaje", "")
+    # La mascota asesora nunca abre la entrevista de un plan nuevo: «cambia este roadmap» es un cambio, no otro plan. Y
+    # una conversación suya que se quedó en la entrevista (antes de esto) vuelve a contestar como asesor.
+    if estado.get("asesor"):
+        return "estudio"
     if estado.get("fase") == "estudio":
         return "a_diagnostico" if pide_plan(mensaje) else "estudio"
     if deja_plan(mensaje):

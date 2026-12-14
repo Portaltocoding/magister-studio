@@ -82,7 +82,7 @@ async def ver_plan_estudio(proyecto_id: int | None, consulta: str | None = None)
         filas = (await s.execute(text(
             "select t.nombre, l.clave, l.titulo, l.objetivos, coalesce(bool_and(se.estado = 'hecha'), false) "
             "from lecciones l join planes p on p.id = l.plan_id and p.estado = 'aceptado' join temas t on t.id = p.tema_id "
-            "left join sesiones se on se.plan_id = l.plan_id and se.leccion_clave = l.clave "
+            "left join sesiones se on se.plan_id = l.plan_id and se.leccion_clave = l.clave where not l.quitada "
             "group by t.nombre, l.plan_id, l.clave, l.titulo, l.objetivos, l.orden order by l.plan_id, l.orden limit 80"))).all()
     lineas, tema = [], None
     for nombre, clave, titulo, objetivos, hecha in filas:
@@ -99,7 +99,7 @@ async def ver_calendario(plan_id: int | None, desde: date, hasta: date) -> str:
         sesiones = [] if plan_id is None else (await s.execute(
             select(SesionFila, LeccionFila.titulo)
             .join(LeccionFila, (LeccionFila.plan_id == SesionFila.plan_id) & (LeccionFila.clave == SesionFila.leccion_clave))
-            .where(SesionFila.plan_id == plan_id, SesionFila.fecha >= desde, SesionFila.fecha <= hasta)
+            .where(SesionFila.plan_id == plan_id, SesionFila.fecha >= desde, SesionFila.fecha <= hasta, LeccionFila.quitada.is_(False))
             .order_by(SesionFila.fecha, SesionFila.inicio, SesionFila.id))).all()
         eventos = (await s.scalars(select(Evento).where(Evento.fecha >= desde, Evento.fecha <= hasta)
                                    .order_by(Evento.fecha, Evento.hora, Evento.id))).all()

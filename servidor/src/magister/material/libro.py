@@ -59,7 +59,7 @@ async def _lecciones(plan_id: int) -> list[tuple[str, str, list[str], list[str]]
         filas = (await s.execute(text(
             "select l.clave, l.titulo, l.objetivos, coalesce(array_agg(c.nombre order by c.id) filter (where c.id is not null), '{}') "
             "from lecciones l left join conceptos c on c.plan_id = l.plan_id and c.leccion_clave = l.clave "
-            "where l.plan_id = :p group by l.clave, l.titulo, l.objetivos, l.orden order by l.orden"), {"p": plan_id})).all()
+            "where l.plan_id = :p and not l.quitada group by l.clave, l.titulo, l.objetivos, l.orden order by l.orden"), {"p": plan_id})).all()
     return [(c, t, list(o or []), list(n or [])) for c, t, o, n in filas]
 
 

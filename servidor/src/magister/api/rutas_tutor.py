@@ -40,10 +40,10 @@ async def examen_pendiente(hoy_: date) -> dict | None:
         if not planes:
             return None
         ids = [fila.id for fila, _ in planes]
-        lecs = (await s.execute(select(dp.LeccionFila.plan_id, dp.LeccionFila.clave).where(dp.LeccionFila.plan_id.in_(ids))
+        lecs = (await s.execute(select(dp.LeccionFila.plan_id, dp.LeccionFila.clave).where(dp.LeccionFila.plan_id.in_(ids), dp.LeccionFila.quitada.is_(False))
                                 .order_by(dp.LeccionFila.plan_id, dp.LeccionFila.orden))).all()
         ses = (await s.execute(select(dp.SesionFila.plan_id, dp.SesionFila.leccion_clave, dp.SesionFila.fecha, dp.SesionFila.estado)
-                               .where(dp.SesionFila.plan_id.in_(ids)))).all()
+                               .where(dp.SesionFila.plan_id.in_(ids), ~dp.de_quitada(dp.SesionFila.plan_id, dp.SesionFila.leccion_clave)))).all()
         exs = (await s.execute(select(Examen.plan_id, Examen.lecciones, Examen.nota)
                                .where(Examen.plan_id.in_(ids), Examen.terminado.is_not(None)))).all()
     claves: dict[int, list[str]] = defaultdict(list)
@@ -71,7 +71,7 @@ async def _sesion_que_toca(hoy_: date):
     async with nueva_sesion() as s:
         return (await s.execute(text(
             "select s.id, s.plan_id, s.leccion_clave, l.titulo, s.fecha, s.horas, t.nombre, t.id, s.inicio, m.id, m.estado from sesiones s "
-            "join planes p on p.id = s.plan_id join lecciones l on l.plan_id = s.plan_id and l.clave = s.leccion_clave "
+            "join planes p on p.id = s.plan_id join lecciones l on l.plan_id = s.plan_id and l.clave = s.leccion_clave and not l.quitada "
             "join temas t on t.id = p.tema_id "
             "left join lateral (select m.id, m.estado from materiales m where m.plan_id = s.plan_id and m.leccion_clave = s.leccion_clave "
             "and m.tipo = 'apuntes' order by m.id desc limit 1) m on true "
@@ -87,7 +87,7 @@ async def _sesiones_del_dia(hoy_: date) -> list[dict]:
             "(select m.id from materiales m where m.plan_id = s.plan_id and m.leccion_clave = s.leccion_clave and m.tipo = 'apuntes' "
             "and m.estado <> 'generando' order by m.id desc limit 1) "
             "from sesiones s join planes p on p.id = s.plan_id and p.estado = 'aceptado' "
-            "join lecciones l on l.plan_id = s.plan_id and l.clave = s.leccion_clave where s.fecha = :hoy order by s.inicio nulls last, s.id"),
+            "join lecciones l on l.plan_id = s.plan_id and l.clave = s.leccion_clave and not l.quitada where s.fecha = :hoy order by s.inicio nulls last, s.id"),
             {"hoy": hoy_})).all()
     return [{"clave": c, "titulo": t, "horas": h, "estado": e, "sesion_id": sid_, "plan_id": pid_, "material_id": mid_}
             for c, t, h, e, sid_, pid_, mid_ in filas]

@@ -36,12 +36,12 @@ TipoAccion = Literal[
     # Lo demás
     "marcar_paso", "apuntar_decision", "guardar_nota",
     # El plan de estudio activo y tu agenda
-    "mover_sesion", "marcar_leccion", "preparar_leccion", "apuntar_evento",
+    "mover_sesion", "marcar_leccion", "preparar_leccion", "quitar_leccion", "recuperar_leccion", "apuntar_evento",
     # Tus temas y documentos (ayudante con herramientas, spec 2026-12-02)
     "crear_tema", "mover_documento", "repartir_lecturas", "preparar_documento",
 ]
 # Las que trabajan sobre el plan activo (su huella cuenta para que la propuesta caduque si el plan cambia).
-DEL_PLAN = {"mover_sesion", "marcar_leccion", "preparar_leccion"}
+DEL_PLAN = {"mover_sesion", "marcar_leccion", "preparar_leccion", "quitar_leccion", "recuperar_leccion"}
 DE_TEMAS = {"crear_tema", "mover_documento", "repartir_lecturas", "preparar_documento"}
 SIN_PROYECTO = {"guardar_nota", "apuntar_evento", *DEL_PLAN, *DE_TEMAS}
 # Lo que no se deshace: unos apuntes preparados ya han gastado cuota.
@@ -100,7 +100,8 @@ class Accion(BaseModel):
     hora: str | None = Field(None, pattern=r"^\d{1,2}:\d{2}$", description="mover_sesion: la hora nueva «HH:MM» (sin ella, "
                              "la primera libre de ese día); apuntar_evento: la hora, si la tiene; repartir_lecturas: la "
                              "hora de cada lectura, si la dice")
-    clave: str | None = Field(None, max_length=20, description="marcar_leccion, preparar_leccion: la clave de la lección (L5)")
+    clave: str | None = Field(None, max_length=20, description="marcar_leccion, preparar_leccion, quitar_leccion, "
+                              "recuperar_leccion: la clave de la lección (L5)")
     tipo_evento: Literal["examen", "deber", "clase", "nota"] | None = Field(None, description="apuntar_evento (sin él, deber)")
     nombre: str | None = Field(None, max_length=200, description="crear_tema: el nombre del tema nuevo")
     documento_id: int | None = Field(None, description="mover_documento: el id del documento (de ver_documentos)")
@@ -146,6 +147,9 @@ class Resultado:
     preparar: list[str] = field(default_factory=list)  # claves de lecciones cuyos apuntes se encolan
     marcar: list[tuple[str, bool]] = field(default_factory=list)  # (clave, hecha)
     movidas: set[int] = field(default_factory=set)
+    quitar: list[str] = field(default_factory=list)  # claves de las lecciones que salen del plan
+    heredadas: list[tuple[str, str]] = field(default_factory=list)  # (lección, de la que pasa a depender) al quitar otra
+    recuperar: list[str] = field(default_factory=list)  # claves de las quitadas que vuelven
     # Tus temas y documentos tal como quedarían (`simular(..., temas=...)`) y lo que se hace con ellos al aplicar.
     temas: dict[str, str] = field(default_factory=dict)  # clave_tema -> nombre (los existentes y los creados antes)
     docs: dict[int, dict] = field(default_factory=dict)  # id -> {id, titulo, caracteres, version_id, tema (nombre)}
@@ -209,7 +213,10 @@ def usa_plan(c: Cambios) -> bool:
 def huella_plan(plan: dict) -> str:
     """Cambia si cambian sus lecciones o sus sesiones (una movida, marcada o recalculada). La agenda no cuenta."""
     sesiones = sorted([x["id"], x["clave"], x["fecha"], x["inicio"] or "", x["horas"], x["estado"]] for x in plan["sesiones"])
-    datos = json.dumps({"lecciones": sorted(x["clave"] for x in plan["lecciones"]), "sesiones": sesiones}, ensure_ascii=False)
+    datos = {"lecciones": sorted(x["clave"] for x in plan["lecciones"]), "sesiones": sesiones}
+    if plan.get("quitadas"):  # sin quitadas, la de siempre: no caduca lo propuesto antes de poder quitarlas
+        datos["quitadas"] = sorted(x["clave"] for x in plan["quitadas"])
+    datos = json.dumps(datos, ensure_ascii=False)
     return hashlib.sha256(datos.encode("utf-8")).hexdigest()
 
 
@@ -1005,8 +1012,47 @@ def _preparar_documento(a: Accion, r: Resultado, errores: list[str], hoy: date) 
                           a.motivo, deshace=False))
 
 
+def _quitar_leccion(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    lec = _leccion(r, a.clave)
+    if lec is None:
+        errores.append(f"quitar_leccion: no existe la lección «{a.clave}» en el plan; usa su clave (L5).")
+        return
+    if len(r.plan["lecciones"]) == 1:
+        errores.append(f"{_nombre(lec)} es la única lección que queda en el plan: para dejarlo, «Borrar el plan» en «Roadmap».")
+        return
+    clave = lec["clave"]
+    r.plan["lecciones"].remove(lec)
+    r.plan.setdefault("quitadas", []).append({k: lec[k] for k in ("clave", "titulo", "horas")})
+    # Lo que dependía de ella pasa a depender de lo que dependía ella: lo de antes sigue haciendo falta.
+    for x in r.plan["lecciones"]:
+        if clave in x["depende_de"]:
+            nuevas = [d for d in lec["depende_de"] if d not in x["depende_de"] and d != x["clave"]]
+            x["depende_de"] = [d for d in x["depende_de"] if d != clave] + nuevas
+            r.heredadas += [(x["clave"], d) for d in nuevas]
+    pendientes = [x for x in r.plan["sesiones"] if x["clave"] == clave and x["estado"] == "pendiente"]
+    r.plan["sesiones"] = [x for x in r.plan["sesiones"] if x["clave"] != clave]
+    r.quitar.append(clave)
+    sale = f"{_cuantos(len(pendientes), 'sesión pendiente sale', 'sesiones pendientes salen')} del calendario; " if pendientes else ""
+    r.lineas.append(Linea(f"Quitar {_nombre(lec)} del plan ({sale}tus intentos y apuntes se guardan)", a.motivo))
+
+
+def _recuperar_leccion(a: Accion, r: Resultado, errores: list[str], hoy: date) -> None:
+    c = (a.clave or "").strip().lower()
+    lec = next((x for x in r.plan.get("quitadas") or [] if x["clave"].lower() == c), None)
+    if lec is None:
+        sigue = _leccion(r, a.clave)
+        errores.append(f"{_nombre(sigue)} no está quitada: sigue en el plan." if sigue else
+                       f"recuperar_leccion: no existe la lección «{a.clave}» entre las quitadas del plan.")
+        return
+    r.plan["quitadas"].remove(lec)
+    r.plan["lecciones"].append({**lec, "depende_de": [], "apuntes": None})
+    r.recuperar.append(lec["clave"])
+    r.lineas.append(Linea(f"Recuperar {_nombre(lec)} en el plan (vuelve sin sesiones: «Recalcular» en «Roadmap» la pone en "
+                          "tu calendario)", a.motivo))
+
+
 _HACER_PLAN = {"mover_sesion": _mover_sesion, "marcar_leccion": _marcar_leccion, "preparar_leccion": _preparar_leccion,
-               "apuntar_evento": _apuntar_evento}
+               "quitar_leccion": _quitar_leccion, "recuperar_leccion": _recuperar_leccion, "apuntar_evento": _apuntar_evento}
 _HACER_TEMAS = {"crear_tema": _crear_tema, "mover_documento": _mover_documento, "repartir_lecturas": _repartir_lecturas,
                 "preparar_documento": _preparar_documento}
 
@@ -1126,6 +1172,8 @@ def en_breve(acciones: list[dict]) -> str:
         ("mover_sesion", "mueve", "sesión del calendario", "sesiones del calendario"),
         ("marcar_leccion", "marca", "lección", "lecciones"),
         ("preparar_leccion", "prepara los apuntes de", "lección", "lecciones"),
+        ("quitar_leccion", "quita del plan", "lección", "lecciones"),
+        ("recuperar_leccion", "recupera", "lección quitada", "lecciones quitadas"),
         ("apuntar_evento", "apunta", "cosa en tu agenda", "cosas en tu agenda"),
         ("crear_tema", "crea", "tema", "temas"),
         ("mover_documento", "mueve", "documento de tema", "documentos de tema"),

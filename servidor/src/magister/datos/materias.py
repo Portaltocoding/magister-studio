@@ -22,7 +22,7 @@ async def pistas(tema_id: int) -> list[str]:
             (PlanFila.estado == "aceptado").desc(), PlanFila.version.desc()).limit(1))
         if plan is None:
             return []
-        titulos = (await s.scalars(select(LeccionFila.titulo).where(LeccionFila.plan_id == plan).order_by(LeccionFila.orden))).all()
+        titulos = (await s.scalars(select(LeccionFila.titulo).where(LeccionFila.plan_id == plan, LeccionFila.quitada.is_(False)).order_by(LeccionFila.orden))).all()
         conceptos = (await s.scalars(select(ConceptoFila.nombre).where(ConceptoFila.plan_id == plan))).all()
     return [*titulos, *conceptos]
 

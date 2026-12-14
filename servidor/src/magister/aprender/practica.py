@@ -65,10 +65,10 @@ async def minutos_por_repaso() -> float:
 
 async def lecciones_empezadas() -> set[tuple[int, str]]:
     """(plan, lección) con alguna sesión hecha."""
-    from magister.datos.plan import SesionFila
+    from magister.datos.plan import SesionFila, de_quitada
 
     async with nueva_sesion() as s:
-        filas = (await s.execute(select(SesionFila.plan_id, SesionFila.leccion_clave).where(SesionFila.estado == "hecha").distinct())).all()
+        filas = (await s.execute(select(SesionFila.plan_id, SesionFila.leccion_clave).where(SesionFila.estado == "hecha", ~de_quitada(SesionFila.plan_id, SesionFila.leccion_clave)).distinct())).all()
     return {(a, b) for a, b in filas}
 
 

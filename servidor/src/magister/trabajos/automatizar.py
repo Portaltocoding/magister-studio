@@ -97,7 +97,7 @@ async def _lecciones(hoy: date, dias: int) -> list[dict]:
             "(select min(se.fecha) from sesiones se where se.plan_id = l.plan_id and se.leccion_clave = l.clave and se.estado = 'pendiente'), "
             "coalesce(array_agg(distinct m.tipo) filter (where m.estado in ('listo', 'revisar')), '{}') "
             "from lecciones l join planes p on p.id = l.plan_id and p.estado = 'aceptado' "
-            "left join materiales m on m.plan_id = l.plan_id and m.leccion_clave = l.clave "
+            "left join materiales m on m.plan_id = l.plan_id and m.leccion_clave = l.clave where not l.quitada "
             "group by l.plan_id, l.clave, l.titulo, l.orden order by l.plan_id, l.orden"))).all()
     return [{"plan_id": p, "clave": c, "titulo": t, "fecha": f, "tipos": set(tipos or [])} for p, c, t, _, f, tipos in filas]
 

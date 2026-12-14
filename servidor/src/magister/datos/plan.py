@@ -6,6 +6,7 @@ from datetime import date, datetime, time
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     Float,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    false,
     func,
     select,
     text,
@@ -67,6 +69,9 @@ class LeccionFila(Base):
     # Si hace falta buscar fuentes (ADR-0021): no | conviene | imprescindible. Nula en las de antes («conviene»).
     necesita_fuentes: Mapped[str | None] = mapped_column(String(16))
     fuentes_por_que: Mapped[str | None] = mapped_column(Text)
+    # Quitada del plan (desde el asesor): no se borra (sus conceptos, preguntas, apuntes e intentos se quedan), pero
+    # no sale en nada de lo que se lee del plan. Se recupera poniéndola a False.
+    quitada: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
 
 
 class ConceptoFila(Base):
@@ -340,8 +345,18 @@ async def planes_aceptados(s: AsyncSession) -> list[tuple[PlanFila, str]]:
     return [(p, n) for p, n in filas.all()]
 
 
-async def lecciones(s: AsyncSession, plan_id: int) -> list[LeccionFila]:
-    return list((await s.scalars(select(LeccionFila).where(LeccionFila.plan_id == plan_id).order_by(LeccionFila.orden))).all())
+async def lecciones(s: AsyncSession, plan_id: int, quitadas: bool = False) -> list[LeccionFila]:
+    """Las lecciones del plan en orden; las quitadas, solo si se piden (`quitadas=True`: todas)."""
+    consulta = select(LeccionFila).where(LeccionFila.plan_id == plan_id)
+    if not quitadas:
+        consulta = consulta.where(LeccionFila.quitada.is_(False))
+    return list((await s.scalars(consulta.order_by(LeccionFila.orden))).all())
+
+
+def de_quitada(plan_id, columna):
+    """La condición «la lección de `columna` está quitada», para dejar fuera lo que cuelga de ella."""
+    return select(LeccionFila.clave).where(LeccionFila.plan_id == plan_id, LeccionFila.clave == columna,
+                                           LeccionFila.quitada.is_(True)).exists()
 
 
 async def conceptos(s: AsyncSession, plan_id: int) -> list[ConceptoFila]:
@@ -349,11 +364,16 @@ async def conceptos(s: AsyncSession, plan_id: int) -> list[ConceptoFila]:
 
 
 async def dependencias(s: AsyncSession, plan_id: int) -> list[DependenciaFila]:
-    return list((await s.scalars(select(DependenciaFila).where(DependenciaFila.plan_id == plan_id))).all())
+    """Las del plan entre lecciones que siguen en él (las que tocan una quitada no cuentan, pero se guardan)."""
+    return list((await s.scalars(select(DependenciaFila).where(
+        DependenciaFila.plan_id == plan_id, ~de_quitada(plan_id, DependenciaFila.leccion_clave),
+        ~de_quitada(plan_id, DependenciaFila.depende_de)))).all())
 
 
 async def sesiones(s: AsyncSession, plan_id: int) -> list[SesionFila]:
-    consulta = select(SesionFila).where(SesionFila.plan_id == plan_id).order_by(SesionFila.fecha, SesionFila.inicio, SesionFila.id)
+    # Las de una lección quitada (las hechas se quedan en la base) no salen.
+    consulta = (select(SesionFila).where(SesionFila.plan_id == plan_id, ~de_quitada(plan_id, SesionFila.leccion_clave))
+                .order_by(SesionFila.fecha, SesionFila.inicio, SesionFila.id))
     return list((await s.scalars(consulta)).all())
 
 
@@ -457,7 +477,7 @@ async def para_horizonte(s: AsyncSession) -> list[dict]:
             "(select min(se.fecha) from sesiones se where se.plan_id = l.plan_id and se.leccion_clave = l.clave "
             " and se.estado = 'pendiente'), "
             "(select la.sin_material from lecciones_apoyo la where la.plan_id = l.plan_id and la.leccion_clave = l.clave) "
-            "from lecciones l where l.plan_id = :p order by l.orden"
+            "from lecciones l where l.plan_id = :p and not l.quitada order by l.orden"
         ), {"p": fila.id})).all()
         tareas = (await s.execute(text(
             "select distinct on (leccion_clave) leccion_clave, estado, creada_en, motivo_fin from tareas_research "
